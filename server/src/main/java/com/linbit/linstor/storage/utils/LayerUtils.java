@@ -36,9 +36,9 @@ public class LayerUtils
         NODES.get(DRBD).addChildren(NVME, LUKS, STORAGE, WRITECACHE, CACHE, BCACHE);
         NODES.get(LUKS).addChildren(STORAGE);
         NODES.get(NVME).addChildren(LUKS, STORAGE, WRITECACHE, CACHE, BCACHE);
-        NODES.get(WRITECACHE).addChildren(NVME, LUKS, STORAGE, CACHE, BCACHE);
-        NODES.get(CACHE).addChildren(NVME, LUKS, STORAGE, WRITECACHE, BCACHE);
-        NODES.get(BCACHE).addChildren(NVME, LUKS, STORAGE, WRITECACHE);
+        NODES.get(WRITECACHE).addChildren(NVME, LUKS, STORAGE);
+        NODES.get(CACHE).addChildren(NVME, LUKS, STORAGE);
+        NODES.get(BCACHE).addChildren(NVME, LUKS, STORAGE);
 
         // "every layerlist has to end with STORAGE"
         NODES.get(STORAGE).setAllowedEnd(true);
