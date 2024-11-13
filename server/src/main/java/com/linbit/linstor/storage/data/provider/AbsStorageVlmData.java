@@ -41,7 +41,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
 
     // not persisted, not serialized, stlt only
     protected transient @Nullable String identifier;
-    protected transient long expectedSize;
     protected transient boolean active;
     protected transient @Nullable Long snapshotAllocatedSize = null;
     protected transient @Nullable Long snapshotUsableSize = null;
@@ -170,18 +169,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
     public void setIdentifier(String identifierRef)
     {
         identifier = identifierRef;
-    }
-
-    @Override
-    public void setExpectedSize(long size)
-    {
-        expectedSize = size;
-    }
-
-    @Override
-    public long getExpectedSize()
-    {
-        return expectedSize;
     }
 
     @Override

@@ -1,6 +1,5 @@
 package com.linbit.linstor.storage.data;
 
-import com.linbit.ImplementationError;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.core.objects.AbsResource;
 import com.linbit.linstor.core.objects.AbsVolume;
@@ -41,6 +40,7 @@ public abstract class AbsVlmData<RSC extends AbsResource<RSC>, RSC_DATA extends 
     // holds the clone device path while cloning in process
     // not serializable, not persisted, stlt only
     protected @Nullable String cloneDevicePath;
+    protected transient long expectedSize;
 
     public AbsVlmData(
         AbsVolume<RSC> vlmRef,
@@ -58,6 +58,8 @@ public abstract class AbsVlmData<RSC extends AbsResource<RSC>, RSC_DATA extends 
         discGran = transObjFactory.createTransactionSimpleObject(this, UNINITIALIZED_SIZE, null);
         vlm = Objects.requireNonNull(vlmRef);
         rscData = Objects.requireNonNull(rscDataRef);
+
+        expectedSize = UNINITIALIZED_SIZE;
     }
 
     @Override
@@ -147,13 +149,13 @@ public abstract class AbsVlmData<RSC extends AbsResource<RSC>, RSC_DATA extends 
     @Override
     public void setExpectedSize(long expectedSizeRef)
     {
-        throw new ImplementationError("This method should only be called for STORAGE volumes");
+        expectedSize = expectedSizeRef;
     }
 
     @Override
     public long getExpectedSize()
     {
-        throw new ImplementationError("This method should only be called for STORAGE volumes");
+        return expectedSize;
     }
 
     @Override
