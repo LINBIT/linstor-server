@@ -37,7 +37,6 @@ public class LuksVlmData<RSC extends AbsResource<RSC>>
     private @Nullable String identifier;
     private @Nullable byte[] decryptedPassword = null;
     private final List<? extends State> unmodStates;
-    private @Nullable Size sizeState;
     /**
      * If true, the satellite failed to decrypt the key, not because of missing master-key but due to some
      * error during decrypting.
@@ -130,17 +129,6 @@ public class LuksVlmData<RSC extends AbsResource<RSC>>
     public void setDataDevice(String dataDeviceRef)
     {
         dataDevice = dataDeviceRef;
-    }
-
-    @Override
-    public @Nullable Size getSizeState()
-    {
-        return sizeState;
-    }
-
-    public void setSizeState(Size sizeStateRef)
-    {
-        sizeState = sizeStateRef;
     }
 
     public @Nullable String getDiskState()

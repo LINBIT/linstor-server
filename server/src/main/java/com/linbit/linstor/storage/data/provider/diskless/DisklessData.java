@@ -62,6 +62,12 @@ public class DisklessData<RSC extends AbsResource<RSC>>
     }
 
     @Override
+    public void setSizeState(Size sizeStateRef)
+    {
+        // noop
+    }
+
+    @Override
     public @Nullable VlmDfnLayerObject getVlmDfnLayerObject()
     {
         return null; // no special VlmDfnLayerObject for DISKLESS

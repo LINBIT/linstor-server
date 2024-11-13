@@ -41,6 +41,7 @@ public abstract class AbsVlmData<RSC extends AbsResource<RSC>, RSC_DATA extends 
     // not serializable, not persisted, stlt only
     protected @Nullable String cloneDevicePath;
     protected transient long expectedSize;
+    protected transient Size sizeState = Size.AS_EXPECTED;
 
     public AbsVlmData(
         AbsVolume<RSC> vlmRef,
@@ -180,6 +181,18 @@ public abstract class AbsVlmData<RSC extends AbsResource<RSC>, RSC_DATA extends 
     public void disableCheckFileSystem()
     {
         checkFileSystem = false;
+    }
+
+    @Override
+    public Size getSizeState()
+    {
+        return sizeState;
+    }
+
+    @Override
+    public void setSizeState(Size sizeStateRef)
+    {
+        sizeState = sizeStateRef;
     }
 
     @Override

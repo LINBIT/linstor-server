@@ -27,7 +27,6 @@ public class NvmeVlmData<RSC extends AbsResource<RSC>>
 {
     // not persisted, not serialized, stlt only
     private final TransactionList<NvmeVlmData<RSC>, State> states;
-    private @Nullable Size sizeState;
     private @Nullable String diskState;
 
     public NvmeVlmData(
@@ -83,17 +82,6 @@ public class NvmeVlmData<RSC extends AbsResource<RSC>>
             sizeState = Size.AS_EXPECTED;
         }
         usableSize.set(usableSizeRef);
-    }
-
-    @Override
-    public @Nullable Size getSizeState()
-    {
-        return sizeState;
-    }
-
-    public void setSizeState(Size sizeStateRef)
-    {
-        sizeState = sizeStateRef;
     }
 
     @Override

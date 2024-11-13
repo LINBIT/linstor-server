@@ -49,7 +49,6 @@ public class DrbdVlmData<RSC extends AbsResource<RSC>>
     private boolean fakeDataDevicePath;
     private boolean hasDisk;
     private final TransactionList<DrbdVlmData<RSC>, State> states;
-    private @Nullable Size sizeState;
     private @Nullable String diskState;
 
 
@@ -97,17 +96,6 @@ public class DrbdVlmData<RSC extends AbsResource<RSC>>
     public void setOriginalSize(long originalSizeRef)
     {
         originalSize = originalSizeRef;
-    }
-
-    @Override
-    public @Nullable Size getSizeState()
-    {
-        return sizeState;
-    }
-
-    public void setSizeState(Size sizeStateRef)
-    {
-        sizeState = sizeStateRef;
     }
 
     @Override

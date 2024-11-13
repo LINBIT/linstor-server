@@ -38,7 +38,6 @@ public class CacheVlmData<RSC extends AbsResource<RSC>>
     // not persisted, not serialized, stlt only
     private @Nullable String identifier;
     private List<? extends State> unmodStates;
-    private @Nullable Size sizeState;
 
     public CacheVlmData(
         AbsVolume<RSC> vlmRef,
@@ -138,12 +137,6 @@ public class CacheVlmData<RSC extends AbsResource<RSC>>
     public void setMetaDevice(@Nullable String metaDeviceRef)
     {
         metaDevice = metaDeviceRef;
-    }
-
-    @Override
-    public @Nullable Size getSizeState()
-    {
-        return sizeState;
     }
 
     @Override

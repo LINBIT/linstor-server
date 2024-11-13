@@ -95,6 +95,8 @@ public interface VlmProviderObject<RSC extends AbsResource<RSC>> extends LayerOb
 
     Size getSizeState();
 
+    void setSizeState(Size sizeStateRef);
+
     List<? extends State> getStates();
 
     String getIdentifier();

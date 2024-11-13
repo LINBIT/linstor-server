@@ -36,7 +36,6 @@ public class WritecacheVlmData<RSC extends AbsResource<RSC>>
     // not persisted, not serialized, stlt only
     private @Nullable String identifier;
     private List<? extends State> unmodStates;
-    private @Nullable Size sizeState;
 
     public WritecacheVlmData(
         AbsVolume<RSC> vlmRef,
@@ -124,12 +123,6 @@ public class WritecacheVlmData<RSC extends AbsResource<RSC>>
     public void setCacheDevice(String cacheDeviceRef)
     {
         cacheDevice = cacheDeviceRef;
-    }
-
-    @Override
-    public @Nullable Size getSizeState()
-    {
-        return sizeState;
     }
 
     @Override

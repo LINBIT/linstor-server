@@ -37,7 +37,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
     // not persisted, serialized
     // TODO: introduce flags instead of exists, failed, sizeStates, states
     protected final TransactionList<AbsStorageVlmData<RSC>, ? extends State> states;
-    protected final TransactionSimpleObject<AbsStorageVlmData<RSC>, Size> sizeState;
 
     // not persisted, not serialized, stlt only
     protected transient @Nullable String identifier;
@@ -58,8 +57,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
         super(vlmRef, rscDataRef, transObjFactory, transMgrProvider);
         providerKind = providerKindRef;
 
-        sizeState = transObjFactory.createTransactionSimpleObject(this, null, null);
-
         states = transObjFactory.createTransactionList(this, new ArrayList<>(), null);
 
         storPool = transObjFactory.createTransactionSimpleObject(
@@ -79,21 +76,9 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
                 failed,
                 allocatedSize,
                 usableSize,
-                devicePath,
-                sizeState
+                devicePath
             )
         );
-    }
-
-    @Override
-    public Size getSizeState()
-    {
-        return sizeState.get();
-    }
-
-    public void setSizeState(Size sizeStateRef) throws DatabaseException
-    {
-        sizeState.set(sizeStateRef);
     }
 
     @Override
