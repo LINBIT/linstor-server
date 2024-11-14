@@ -26,6 +26,7 @@ import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
+import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
@@ -34,8 +35,6 @@ import com.linbit.locks.LockGuard;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
-
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.makeRscContext;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -47,6 +46,8 @@ import java.util.Iterator;
 import java.util.List;
 
 import reactor.core.publisher.Flux;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.makeRscContext;
 
 @Singleton
 public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionListener
@@ -502,12 +503,20 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
      */
     private @Nullable Resource getInitiatorOfTarget(Resource rscRef)
     {
-        boolean isTarget = LayerRscUtils.getLayerStack(rscRef).contains(DeviceLayerKind.NVME);
-        for (StorPool storPool : LayerVlmUtils.getStorPools(rscRef))
+        boolean isTarget = false;
+        if (LayerRscUtils.getLayerStack(rscRef).contains(DeviceLayerKind.NVME))
         {
-            if (storPool.getDeviceProviderKind().equals(DeviceProviderKind.EBS_TARGET))
+            isTarget = !rscRef.getStateFlags().isSet(Resource.Flags.NVME_INITIATOR);
+        }
+        if (!isTarget)
+        {
+            for (StorPool storPool : LayerVlmUtils.getStorPools(rscRef))
             {
-                isTarget = true;
+                if (storPool.getDeviceProviderKind().equals(DeviceProviderKind.EBS_TARGET))
+                {
+                    isTarget = true;
+                    break;
+                }
             }
         }
 
@@ -518,10 +527,13 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
             while (initiator == null && rscIt.hasNext())
             {
                 Resource otherRsc = rscIt.next();
-                if (otherRsc.getStateFlags().isSomeSet(
-                    Resource.Flags.NVME_INITIATOR,
-                    Resource.Flags.EBS_INITIATOR
-                ))
+                StateFlags<Flags> otherRscFlags = otherRsc.getStateFlags();
+                if (
+                    otherRscFlags.isSomeSet(
+                        Resource.Flags.NVME_INITIATOR,
+                        Resource.Flags.EBS_INITIATOR
+                    ) && !otherRscFlags.isSet(Resource.Flags.INACTIVE)
+                )
                 {
                     initiator = otherRsc;
                 }
