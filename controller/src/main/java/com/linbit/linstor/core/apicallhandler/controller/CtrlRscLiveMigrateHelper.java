@@ -32,7 +32,11 @@ import jakarta.inject.Singleton;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+
+import com.google.common.base.Splitter;
 
 /**
  * Shared logic of "make-available --auto-manage-dual-primary" and "unmake-available": determining the
@@ -268,10 +272,12 @@ public class CtrlRscLiveMigrateHelper
     }
 
     /**
-     * Sets allow-two-primaries (and protocol C if the effective protocol differs) for the given
-     * source/target pair, plus the internal marker props on the rsc-dfn. The props are set on the
-     * resource-connection between source and target, or on the rsc-dfn if both resources are DRBD
-     * diskless, since no connection section is generated between two diskless resources.
+     * Sets allow-two-primaries (and protocol C where the effective protocol differs) for the given
+     * source/target pair, plus the internal marker props on the rsc-dfn. The props are set per
+     * resource-connection: on the connection between source and target, or, if both resources are DRBD
+     * diskless, on each migrating node's connections to the diskful peers,
+     * since no connection section is generated between two diskless resources. Connections between
+     * non-migrating nodes (e.g. a DRBD Proxy connection with protocol A) are never touched.
      * Caller must commit and update the satellites of the rsc-dfn afterwards.
      */
     public ApiCallRcImpl setDualPrimaryProps(Resource srcRsc, Resource tgtRsc)
@@ -282,76 +288,88 @@ public class CtrlRscLiveMigrateHelper
         String srcNodeNameStr = srcRsc.getNode().getName().displayValue;
         String tgtNodeNameStr = tgtRsc.getNode().getName().displayValue;
 
-        boolean bothDiskless = srcRsc.isDrbdDiskless() && tgtRsc.isDrbdDiskless();
-        Props scopeProps;
-        String scope;
-        String scopeDescr;
-        if (bothDiskless)
+        // a re-apply of an already prepared migration finds the connection protocols already set to C,
+        // so the recorded entries with their original protocols must win over freshly computed ones,
+        // and entries of peers that are no longer diskful stay recorded for the cleanup
+        Map<String, String> connSpecs = new LinkedHashMap<>();
+        @Nullable String prevMarker = getMarker(rscDfn, InternalApiConsts.KEY_LIVE_MIGRATE_CONNS);
+        if (prevMarker != null)
         {
-            scopeProps = rscDfn.getProps();
-            scope = InternalApiConsts.SET_ON_RSC_DFN;
-            scopeDescr = "resource-definition '" + rscNameStr + "'";
+            for (String spec : Splitter.on(' ').omitEmptyStrings().split(prevMarker))
+            {
+                connSpecs.put(connPartOf(spec), spec);
+            }
+        }
+
+        String scopeDescr;
+        if (srcRsc.isDrbdDiskless() && tgtRsc.isDrbdDiskless())
+        {
+            Iterator<Resource> rscIt = rscDfn.iterateResource();
+            while (rscIt.hasNext())
+            {
+                Resource peerRsc = rscIt.next();
+                // the peers the satellite writes a connection section for: DrbdResourceFileUtils drops inactive
+                // peers and ConfFileBuilder deleted and diskless ones
+                if (!peerRsc.getStateFlags().isSomeSet(Resource.Flags.DELETE, Resource.Flags.INACTIVE) &&
+                    !peerRsc.disklessForDrbdPeers())
+                {
+                    // a migrating node in the middle of a toggle-disk is a diskful peer of the other one, but
+                    // never of itself
+                    if (!peerRsc.equals(srcRsc))
+                    {
+                        putConnSpec(connSpecs, setDualPrimaryConnProps(srcRsc, peerRsc, responses));
+                    }
+                    if (!peerRsc.equals(tgtRsc))
+                    {
+                        putConnSpec(connSpecs, setDualPrimaryConnProps(tgtRsc, peerRsc, responses));
+                    }
+                }
+            }
+            scopeDescr = "the connections of nodes '" + srcNodeNameStr + "' and '" + tgtNodeNameStr +
+                "' to the diskful peers of resource '" + rscNameStr + "'";
         }
         else
         {
-            ResourceConnection rscConn = rscConnHelper.loadOrCreateRscConn(
-                null,
-                srcNodeNameStr,
-                tgtNodeNameStr,
-                rscNameStr
-            );
-            scopeProps = rscConn.getProps();
-            scope = InternalApiConsts.SET_ON_RSC_CONN;
-            scopeDescr = "resource connection between nodes '" + srcNodeNameStr + "' and '" +
-                tgtNodeNameStr + "' of resource '" + rscNameStr + "'";
+            putConnSpec(connSpecs, setDualPrimaryConnProps(srcRsc, tgtRsc, responses));
+            scopeDescr = connDescr(srcNodeNameStr, tgtNodeNameStr, rscNameStr);
         }
 
-        Props rscDfnProps = rscDfn.getProps();
-        // evaluate the effective protocol before changing anything
-        String effectiveProtocol = getEffectiveProtocol(srcRsc, tgtRsc);
-        if (!PROTOCOL_C.equalsIgnoreCase(effectiveProtocol))
+        if (connSpecs.isEmpty())
         {
-            @Nullable String prevExplicit = getProp(scopeProps, KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
-            setProp(scopeProps, KEY_PROTOCOL, PROTOCOL_C, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
-            setProp(
-                rscDfnProps,
-                InternalApiConsts.KEY_LIVE_MIGRATE_PROTOCOL_SET_ON,
-                scope,
-                InternalApiConsts.NAMESPC_LIVE_MIGRATE
-            );
-            if (prevExplicit != null)
-            {
-                setProp(
-                    rscDfnProps,
-                    InternalApiConsts.KEY_LIVE_MIGRATE_PREV_PROTOCOL,
-                    prevExplicit,
-                    InternalApiConsts.NAMESPC_LIVE_MIGRATE
-                );
-            }
+            // without a diskful peer there is no connection to set the props on
+            // and nothing that would need a revert
             responses.addEntry(
-                "DRBD protocol temporarily changed from '" + effectiveProtocol + "' to 'C' on " + scopeDescr,
+                "Resource '" + rscNameStr + "' has no diskful peers, no dual-primary preparation possible",
                 ApiConsts.MASK_INFO
             );
         }
-
-        setProp(scopeProps, KEY_ALLOW_TWO_PRIMARIES, VALUE_YES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
-        setProp(
-            rscDfnProps,
-            InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE,
-            srcNodeNameStr,
-            InternalApiConsts.NAMESPC_LIVE_MIGRATE
-        );
-        setProp(
-            rscDfnProps,
-            InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE,
-            tgtNodeNameStr,
-            InternalApiConsts.NAMESPC_LIVE_MIGRATE
-        );
-        responses.addEntry(
-            "Enabled allow-two-primaries on " + scopeDescr + " for the live migration from node '" +
-                srcNodeNameStr + "' to node '" + tgtNodeNameStr + "'. Revert with unmake-available.",
-            ApiConsts.MASK_INFO
-        );
+        else
+        {
+            Props rscDfnProps = rscDfn.getProps();
+            setProp(
+                rscDfnProps,
+                InternalApiConsts.KEY_LIVE_MIGRATE_CONNS,
+                String.join(" ", connSpecs.values()),
+                InternalApiConsts.NAMESPC_LIVE_MIGRATE
+            );
+            setProp(
+                rscDfnProps,
+                InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE,
+                srcNodeNameStr,
+                InternalApiConsts.NAMESPC_LIVE_MIGRATE
+            );
+            setProp(
+                rscDfnProps,
+                InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE,
+                tgtNodeNameStr,
+                InternalApiConsts.NAMESPC_LIVE_MIGRATE
+            );
+            responses.addEntry(
+                "Enabled allow-two-primaries on " + scopeDescr + " for the live migration from node '" +
+                    srcNodeNameStr + "' to node '" + tgtNodeNameStr + "'. Revert with unmake-available.",
+                ApiConsts.MASK_INFO
+            );
+        }
         return responses;
     }
 
@@ -372,9 +390,62 @@ public class CtrlRscLiveMigrateHelper
     }
 
     /**
+     * Sets allow-two-primaries on the resource-connection between the two given resources, and
+     * protocol C if their effective protocol differs, saving a protocol previously set on the
+     * connection in the returned entry.
+     *
+     * @return the connection's entry for {@link InternalApiConsts#KEY_LIVE_MIGRATE_CONNS}
+     */
+    private String setDualPrimaryConnProps(Resource rscA, Resource rscB, ApiCallRcImpl responses)
+    {
+        String nodeAStr = rscA.getNode().getName().displayValue;
+        String nodeBStr = rscB.getNode().getName().displayValue;
+        String rscNameStr = rscA.getResourceDefinition().getName().displayValue;
+        ResourceConnection rscConn = rscConnHelper.loadOrCreateRscConn(null, nodeAStr, nodeBStr, rscNameStr);
+        Props connProps = rscConn.getProps();
+
+        String spec = nodeAStr + "/" + nodeBStr;
+        String effectiveProtocol = getEffectiveProtocol(rscA, rscB);
+        if (!PROTOCOL_C.equalsIgnoreCase(effectiveProtocol))
+        {
+            @Nullable String prevExplicit = getProp(connProps, KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+            setProp(connProps, KEY_PROTOCOL, PROTOCOL_C, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+            spec += ":" +
+                (prevExplicit == null ? InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET : prevExplicit);
+            responses.addEntry(
+                "DRBD protocol temporarily changed from '" + effectiveProtocol + "' to 'C' on " +
+                    connDescr(nodeAStr, nodeBStr, rscNameStr),
+                ApiConsts.MASK_INFO
+            );
+        }
+        setProp(connProps, KEY_ALLOW_TWO_PRIMARIES, VALUE_YES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        return spec;
+    }
+
+    /** records the entry unless its connection is already recorded, see {@link #setDualPrimaryProps} */
+    private static void putConnSpec(Map<String, String> connSpecs, String spec)
+    {
+        connSpecs.putIfAbsent(connPartOf(spec), spec);
+    }
+
+    /** the "nodeA/nodeB" part of a {@link InternalApiConsts#KEY_LIVE_MIGRATE_CONNS} entry */
+    private static String connPartOf(String spec)
+    {
+        int colonIdx = spec.indexOf(':');
+        return colonIdx == -1 ? spec : spec.substring(0, colonIdx);
+    }
+
+    private static String connDescr(String nodeAStr, String nodeBStr, String rscNameStr)
+    {
+        return "resource connection between nodes '" + nodeAStr + "' and '" + nodeBStr + "' of resource '" +
+            rscNameStr + "'";
+    }
+
+    /**
      * Unconditionally removes allow-two-primaries (from the rsc-dfn, from all resource-connections of the
-     * given resource and from the marker-recorded source/target connection), restores the protocol
-     * recorded by make-available and removes the internal live-migrate marker props.
+     * given resource, from the marker-recorded source/target connection and from the connections recorded
+     * in the {@link InternalApiConsts#KEY_LIVE_MIGRATE_CONNS} marker), restores the protocols recorded by
+     * make-available and removes the internal live-migrate marker props.
      * Caller must commit and update the satellites of the rsc-dfn afterwards.
      *
      * @return true if any property was changed, so the satellites need to be updated
@@ -410,11 +481,24 @@ public class CtrlRscLiveMigrateHelper
             );
         }
 
+        // connections recorded by make-available (each migrating node to its diskful peers when both
+        // migration nodes are diskless, the source/target connection otherwise)
+        @Nullable String connsMarker = getMarker(rscDfn, InternalApiConsts.KEY_LIVE_MIGRATE_CONNS);
+        if (connsMarker != null)
+        {
+            for (String spec : Splitter.on(' ').omitEmptyStrings().split(connsMarker))
+            {
+                changed |= cleanupDualPrimaryConnProps(spec, rscDfn, responses);
+            }
+        }
+
+        // markers written by a 1.35.x controller, kept so its prepared migrations stay revertible
         @Nullable String protocolSetOn = getMarker(rscDfn, InternalApiConsts.KEY_LIVE_MIGRATE_PROTOCOL_SET_ON);
         @Nullable String prevProtocol = getMarker(rscDfn, InternalApiConsts.KEY_LIVE_MIGRATE_PREV_PROTOCOL);
         if (protocolSetOn != null)
         {
             @Nullable Props protocolProps = null;
+            String protocolScopeDescr = "resource-definition '" + rscNameStr + "'";
             if (InternalApiConsts.SET_ON_RSC_DFN.equals(protocolSetOn))
             {
                 protocolProps = rscDfnProps;
@@ -423,16 +507,18 @@ public class CtrlRscLiveMigrateHelper
             {
                 // if the connection is already gone its props died with it, nothing to restore
                 protocolProps = markerRscConn.getProps();
+                protocolScopeDescr = connDescr(
+                    markerRscConn.getSourceResource().getNode().getName().displayValue,
+                    markerRscConn.getTargetResource().getNode().getName().displayValue,
+                    rscNameStr
+                );
             }
             if (protocolProps != null)
             {
                 if (prevProtocol != null)
                 {
                     setProp(protocolProps, KEY_PROTOCOL, prevProtocol, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
-                    responses.addEntry(
-                        "DRBD protocol of resource '" + rscNameStr + "' restored to '" + prevProtocol + "'",
-                        ApiConsts.MASK_INFO
-                    );
+                    addProtocolRestoredEntry(responses, protocolScopeDescr, prevProtocol);
                 }
                 else
                 {
@@ -451,6 +537,53 @@ public class CtrlRscLiveMigrateHelper
             throw new ApiDatabaseException(exc);
         }
         return changed;
+    }
+
+    /**
+     * Reverts one {@link InternalApiConsts#KEY_LIVE_MIGRATE_CONNS} entry: removes allow-two-primaries
+     * from the recorded connection and restores or removes its protocol according to the entry's tag.
+     */
+    private boolean cleanupDualPrimaryConnProps(String spec, ResourceDefinition rscDfn, ApiCallRcImpl responses)
+    {
+        boolean changed = false;
+        String rscNameStr = rscDfn.getName().displayValue;
+        String connPart = connPartOf(spec);
+        @Nullable String protocolTag = connPart.equals(spec) ? null : spec.substring(connPart.length() + 1);
+        int slashIdx = connPart.indexOf('/');
+        if (slashIdx != -1)
+        {
+            String nodeAStr = connPart.substring(0, slashIdx);
+            String nodeBStr = connPart.substring(slashIdx + 1);
+            @Nullable ResourceConnection rscConn = rscConnHelper.loadRscConnOrNull(nodeAStr, nodeBStr, rscNameStr);
+            // if the connection is already gone its props died with it, nothing to revert
+            if (rscConn != null)
+            {
+                Props connProps = rscConn.getProps();
+                changed = removeProp(connProps, KEY_ALLOW_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+                if (protocolTag != null)
+                {
+                    if (InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET.equals(protocolTag))
+                    {
+                        changed |= removeProp(connProps, KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+                    }
+                    else
+                    {
+                        setProp(connProps, KEY_PROTOCOL, protocolTag, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+                        addProtocolRestoredEntry(responses, connDescr(nodeAStr, nodeBStr, rscNameStr), protocolTag);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return changed;
+    }
+
+    private static void addProtocolRestoredEntry(ApiCallRcImpl responses, String scopeDescr, String protocol)
+    {
+        responses.addEntry(
+            "DRBD protocol restored to '" + protocol + "' on " + scopeDescr,
+            ApiConsts.MASK_INFO
+        );
     }
 
     /**

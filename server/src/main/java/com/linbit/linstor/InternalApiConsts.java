@@ -338,7 +338,10 @@ public class InternalApiConsts
     public static final String NAMESPC_LIVE_MIGRATE = ApiConsts.NAMESPC_INTERNAL_DRBD + "/LiveMigrate";
     public static final String KEY_LIVE_MIGRATE_SOURCE_NODE = "SourceNode";
     public static final String KEY_LIVE_MIGRATE_TARGET_NODE = "TargetNode";
-    /** where make-available set "protocol C": {@link #SET_ON_RSC_DFN} or {@link #SET_ON_RSC_CONN} */
+    /**
+     * where make-available set "protocol C": {@link #SET_ON_RSC_DFN} or {@link #SET_ON_RSC_CONN}.
+     * Only written by 1.35.x; kept so unmake-available can revert a migration prepared by it
+     */
     public static final String KEY_LIVE_MIGRATE_PROTOCOL_SET_ON = "ProtocolSetOn";
     /** the explicit protocol value that was overridden by make-available, absent if there was none */
     public static final String KEY_LIVE_MIGRATE_PREV_PROTOCOL = "PrevProtocol";
@@ -349,6 +352,13 @@ public class InternalApiConsts
     public static final String KEY_LIVE_MIGRATE_SHARED_TARGET_NODE = "SharedTargetNode";
     public static final String SET_ON_RSC_DFN = "RSC_DFN";
     public static final String SET_ON_RSC_CONN = "RSC_CONN";
+    /**
+     * the resource-connections make-available changed, space-separated "nodeA/nodeB" entries, each with
+     * ":&lt;protocol&gt;" appended if a previously explicit protocol has to be restored on cleanup or
+     * ":-" if the protocol prop has to be removed
+     */
+    public static final String KEY_LIVE_MIGRATE_CONNS = "Conns";
+    public static final String LIVE_MIGRATE_PROTOCOL_UNSET = "-";
 
     private InternalApiConsts()
     {

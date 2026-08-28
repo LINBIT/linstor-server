@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   make-available no longer gets "Read-only file system"
 - Controller: A backup restore or receive that fails while creating the snapshot on the target no longer leaves the
   resource definition locked ("A backup is currently being restored ...") until the controller is restarted
+- Fixed make-available with auto_manage_dual_primary failing for a live migration between two diskless nodes when a
+  resource-connection sets a protocol other than C, such as with DRBD Proxy
 
 ## [1.36.0-beta.1] - 2026-11-16
 

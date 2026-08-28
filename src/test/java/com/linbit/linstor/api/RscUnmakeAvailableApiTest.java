@@ -49,6 +49,7 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
 {
     private static final String TEST_NODE_NAME = "TestSatellite";
     private static final String TEST_NODE_2_NAME = "TestSatellite2";
+    private static final String TEST_NODE_3_NAME = "TestSatellite3";
     private static final String TEST_RSC_NAME = "TestRsc";
     private static final String TEST_SP_NAME = "TestStorPool";
     private static final String TEST_DISKLESS_SP_NAME = "TestDisklessPool";
@@ -73,10 +74,14 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
     protected Peer mockSatellite2;
 
     @Mock
+    protected Peer mockSatellite3;
+
+    @Mock
     protected ExtToolsManager mockExtToolsMgr;
 
     private final NodeName testNodeName;
     private final NodeName testNode2Name;
+    private final NodeName testNode3Name;
     private final ResourceName testRscName;
     private final StorPoolName testStorPoolName;
     private final StorPoolName testDisklessStorPoolName;
@@ -89,6 +94,7 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
     {
         testNodeName = new NodeName(TEST_NODE_NAME);
         testNode2Name = new NodeName(TEST_NODE_2_NAME);
+        testNode3Name = new NodeName(TEST_NODE_3_NAME);
         testRscName = new ResourceName(TEST_RSC_NAME);
         testStorPoolName = new StorPoolName(TEST_SP_NAME);
         testDisklessStorPoolName = new StorPoolName(TEST_DISKLESS_SP_NAME);
@@ -104,6 +110,7 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
 
         stubSatellitePeer(mockSatellite, mockExtToolsMgr, satelliteState, false);
         stubSatellitePeer(mockSatellite2, mockExtToolsMgr, new SatelliteState(), false);
+        stubSatellitePeer(mockSatellite3, mockExtToolsMgr, new SatelliteState(), false);
         stubAllExtToolsSupported(mockExtToolsMgr);
 
         testSatelliteNode = nodeFactory.create(
@@ -309,6 +316,170 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
     }
 
     @Test
+    public void unmakeAvailableRevertsConnsMarker() throws Exception
+    {
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(TEST_NODE_NAME, 0L, TEST_SP_NAME);
+
+        Node node2 = createSecondNode();
+        createStorPool(node2, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(TEST_NODE_2_NAME, Resource.Flags.DRBD_DISKLESS.flagValue, TEST_DISKLESS_SP_NAME);
+
+        // simulate the state make-available left behind via the Conns marker, with a protocol that
+        // was changed from A, set on the connection, to C
+        enterScope();
+        Resource srcRsc = testSatelliteNode.getResource(testRscName);
+        Resource tgtRsc = node2.getResource(testRscName);
+        ResourceConnection rscConn = resourceConnectionFactory.create(srcRsc, tgtRsc, null);
+        rscConn.getProps().setProp(PROP_KEY_TWO_PRIMARIES, "yes", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        rscConn.getProps().setProp(PROP_KEY_PROTOCOL, "C", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE, TEST_NODE_NAME);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE, TEST_NODE_2_NAME);
+        setLiveMigrateMarker(
+            InternalApiConsts.KEY_LIVE_MIGRATE_CONNS,
+            TEST_NODE_NAME + "/" + TEST_NODE_2_NAME + ":A"
+        );
+        commitAndCleanUp(true);
+
+        evaluateTest(
+            new UnmakeAvailableCall(),
+            false
+        );
+
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("A");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+    }
+
+    @Test
+    public void unmakeAvailableRevertsBothDisklessConns() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+        setSatelliteOnline(mockSatellite, true);
+        setSatelliteOnline(mockSatellite2, true);
+        setSatelliteOnline(mockSatellite3, true);
+
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(TEST_NODE_NAME, 0L, TEST_SP_NAME);
+        Node node2 = createSecondNode();
+        createDisklessRscOnNode(node2);
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createDisklessRscOnNode(node3);
+
+        // simulate the state make-available left behind for a migration from diskless node 2 to
+        // diskless node 3: the props sit on their connections to the diskful node, the target's
+        // protocol was changed from an explicit A
+        enterScope();
+        Resource diskfulRsc = testSatelliteNode.getResource(testRscName);
+        ResourceConnection srcConn = resourceConnectionFactory.create(node2.getResource(testRscName), diskfulRsc, null);
+        srcConn.getProps().setProp(PROP_KEY_TWO_PRIMARIES, "yes", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        srcConn.getProps().setProp(PROP_KEY_PROTOCOL, "C", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        ResourceConnection tgtConn = resourceConnectionFactory.create(node3.getResource(testRscName), diskfulRsc, null);
+        tgtConn.getProps().setProp(PROP_KEY_TWO_PRIMARIES, "yes", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        tgtConn.getProps().setProp(PROP_KEY_PROTOCOL, "C", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE, TEST_NODE_2_NAME);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE, TEST_NODE_3_NAME);
+        setLiveMigrateMarker(
+            InternalApiConsts.KEY_LIVE_MIGRATE_CONNS,
+            TEST_NODE_2_NAME + "/" + TEST_NODE_NAME + ":" + InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET + " " +
+                TEST_NODE_3_NAME + "/" + TEST_NODE_NAME + ":A"
+        );
+        commitAndCleanUp(true);
+
+        // unmake on the diskless source deletes it along with its connections, the target's
+        // connection has to be reverted
+        evaluateTest(
+            new UnmakeAvailableCall()
+                .setNodeName(TEST_NODE_2_NAME),
+            false
+        );
+
+        assertThat(node2.getResource(testRscName)).isNull();
+        assertThat(tgtConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isNull();
+        assertThat(tgtConn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("A");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+    }
+
+    @Test
+    public void unmakeAvailableRevertsConnOfFormerDiskfulPeer() throws Exception
+    {
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(TEST_NODE_NAME, 0L, TEST_SP_NAME);
+        Node node2 = createSecondNode();
+        createDisklessRscOnNode(node2);
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createDisklessRscOnNode(node3);
+
+        // node 3 was a diskful peer when the migration from node 2 to node 1 was prepared and lost its
+        // disk since: the recorded connection between the now two diskless nodes still carries the
+        // props and has to be reverted like any other
+        enterScope();
+        ResourceConnection rscConn = resourceConnectionFactory.create(
+            node2.getResource(testRscName),
+            node3.getResource(testRscName),
+            null
+        );
+        rscConn.getProps().setProp(PROP_KEY_TWO_PRIMARIES, "yes", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        rscConn.getProps().setProp(PROP_KEY_PROTOCOL, "C", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE, TEST_NODE_2_NAME);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE, TEST_NODE_NAME);
+        setLiveMigrateMarker(
+            InternalApiConsts.KEY_LIVE_MIGRATE_CONNS,
+            TEST_NODE_2_NAME + "/" + TEST_NODE_3_NAME + ":" + InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET
+        );
+        commitAndCleanUp(true);
+
+        // unmake on the diskful target keeps every resource, so the recorded connection survives
+        evaluateTest(
+            new UnmakeAvailableCall(),
+            false
+        );
+
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
+    }
+
+    @Test
+    public void unmakeAvailableToleratesGoneConnInMarker() throws Exception
+    {
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(TEST_NODE_NAME, 0L, TEST_SP_NAME);
+
+        Node node2 = createSecondNode();
+        createStorPool(node2, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(TEST_NODE_2_NAME, Resource.Flags.DRBD_DISKLESS.flagValue, TEST_DISKLESS_SP_NAME);
+
+        // the marker references a connection object that does not exist: the revert must skip it and
+        // still clear the markers
+        enterScope();
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE, TEST_NODE_NAME);
+        setLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE, TEST_NODE_2_NAME);
+        setLiveMigrateMarker(
+            InternalApiConsts.KEY_LIVE_MIGRATE_CONNS,
+            TEST_NODE_NAME + "/" + TEST_NODE_2_NAME + ":A"
+        );
+        commitAndCleanUp(true);
+
+        evaluateTest(
+            new UnmakeAvailableCall(),
+            false
+        );
+
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+    }
+
+    @Test
     public void unmakeAvailableExternalLockingSecondLegDeleted() throws Exception
     {
         // reverting a live migration on an externally locked (e.g. lvmlockd) shared storage pool:
@@ -420,19 +591,30 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
 
     private Node createSecondNode() throws Exception
     {
+        return createNode(testNode2Name, mockSatellite2);
+    }
+
+    private Node createNode(NodeName nodeName, Peer peer) throws Exception
+    {
         enterScope();
 
         Node node = nodeFactory.create(
-            testNode2Name,
+            nodeName,
             Node.Type.SATELLITE,
             null
         );
-        node.setPeer(mockSatellite2);
-        nodesMap.put(testNode2Name, node);
+        node.setPeer(peer);
+        nodesMap.put(nodeName, node);
 
         commitAndCleanUp(true);
 
         return node;
+    }
+
+    private void createDisklessRscOnNode(Node node) throws Exception
+    {
+        createStorPool(node, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(node.getName().displayValue, Resource.Flags.DRBD_DISKLESS.flagValue, TEST_DISKLESS_SP_NAME);
     }
 
     private StorPool createStorPool(Node node, StorPoolName storPoolName, DeviceProviderKind kind) throws Exception

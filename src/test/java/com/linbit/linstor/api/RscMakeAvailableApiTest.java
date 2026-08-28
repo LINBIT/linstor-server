@@ -98,11 +98,15 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     protected Peer mockSatellite3;
 
     @Mock
+    protected Peer mockSatellite4;
+
+    @Mock
     protected ExtToolsManager mockExtToolsMgr;
 
     private final NodeName testNodeName;
     private final NodeName testNode2Name;
     private final NodeName testNode3Name;
+    private final NodeName testNode4Name;
     private final ResourceName testRscName;
     private final StorPoolName testStorPoolName;
     private final StorPoolName testDisklessStorPoolName;
@@ -118,6 +122,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         testNodeName = new NodeName("TestSatellite");
         testNode2Name = new NodeName("TestSatellite2");
         testNode3Name = new NodeName("TestSatellite3");
+        testNode4Name = new NodeName("TestSatellite4");
         testRscName = new ResourceName("TestRsc");
         testStorPoolName = new StorPoolName("TestStorPool");
         testDisklessStorPoolName = new StorPoolName("TestDisklessPool");
@@ -138,6 +143,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         stubSatellitePeer(mockSatellite, mockExtToolsMgr, satelliteState, true);
         stubSatellitePeer(mockSatellite2, mockExtToolsMgr, satelliteState2, true);
         stubSatellitePeer(mockSatellite3, mockExtToolsMgr, satelliteState3, true);
+        stubSatellitePeer(mockSatellite4, mockExtToolsMgr, new SatelliteState(), true);
         stubAllExtToolsSupported(mockExtToolsMgr);
 
         testSatelliteNode = nodeFactory.create(
@@ -1202,16 +1208,180 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         // the user-set protocol of the rsc-dfn must not be touched
         assertThat(testRscDfn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
             .isEqualTo("A");
-        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_PROTOCOL_SET_ON))
-            .isEqualTo(InternalApiConsts.SET_ON_RSC_CONN);
-        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_PREV_PROTOCOL)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS))
+            .isEqualTo(
+                testNodeName.displayValue + "/" + testNode2Name.displayValue + ":" +
+                    InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET
+            );
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_PROTOCOL_SET_ON)).isNull();
     }
 
     @Test
-    public void makeAvailableDualPrimaryBothDisklessUsesRscDfn() throws Exception
+    public void makeAvailableDualPrimarySavesConnProtocolOnReapply() throws Exception
     {
-        // between two diskless resources no DRBD connection section is generated, so the props have
-        // to be set on rsc-dfn level instead of the rsc-conn
+        addStorPool();
+        createResourceOnNode();
+        Node node2 = createSecondNode();
+        createStorPool(node2, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(testNode2Name, Resource.Flags.DRBD_DISKLESS.flagValue, testDisklessStorPoolName);
+
+        // set protocol A on the connection, like drbd-proxy enable does
+        enterScope();
+        ResourceConnection protocolAConn = resourceConnectionFactory.create(
+            testSatelliteNode.getResource(testRscName),
+            node2.getResource(testRscName),
+            null
+        );
+        protocolAConn.getProps().setProp(PROP_KEY_PROTOCOL, "A", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        commitAndCleanUp(true);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        String expectedMarker = testNodeName.displayValue + "/" + testNode2Name.displayValue + ":A";
+        assertThat(protocolAConn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("C");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isEqualTo(expectedMarker);
+
+        // a re-apply finds the protocol already overridden to C, but the recorded entry with the
+        // original protocol A must survive so unmake-available can still restore it
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isEqualTo(expectedMarker);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryBothDisklessUsesDiskfulConns() throws Exception
+    {
+        // between two diskless resources no DRBD connection section is generated, so the props go on
+        // each migrating node's connections to the diskful peers, never on the rsc-dfn (which would
+        // reach connections between non-migrating nodes, e.g. DRBD Proxy with protocol A)
+        addStorPool();
+        createResourceOnNode();
+        Node node2 = createSecondNode();
+        createDisklessRscOnNode(node2);
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createDisklessRscOnNode(node3);
+
+        // protocol A on the rsc-dfn and, like drbd-proxy enable does, explicitly on the source's
+        // connection to the diskful node
+        enterScope();
+        testRscDfn.getProps().setProp(PROP_KEY_PROTOCOL, "A", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        ResourceConnection srcConn = resourceConnectionFactory.create(
+            node2.getResource(testRscName),
+            testSatelliteNode.getResource(testRscName),
+            null
+        );
+        srcConn.getProps().setProp(PROP_KEY_PROTOCOL, "A", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        commitAndCleanUp(true);
+
+        setInUse(satelliteState2, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertThat(srcConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(srcConn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("C");
+        ResourceConnection tgtConn = getRscConn(node3, testSatelliteNode);
+        assertThat(tgtConn).isNotNull();
+        assertThat(tgtConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(tgtConn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("C");
+        // the rsc-dfn and its user-set protocol must not be touched
+        assertThat(testRscDfn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isNull();
+        assertThat(testRscDfn.getProps().getProp(PROP_KEY_PROTOCOL, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("A");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS))
+            .isEqualTo(
+                testNode2Name.displayValue + "/" + testNodeName.displayValue + ":A " +
+                    testNode3Name.displayValue + "/" + testNodeName.displayValue + ":" +
+                    InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET
+            );
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryReapplyKeepsConnsOfFormerDiskfulPeer() throws Exception
+    {
+        // diskful nodes 1 and 4, the migration runs from diskless node 2 to diskless node 3
+        addStorPool();
+        createResourceOnNode();
+        Node node2 = createSecondNode();
+        createDisklessRscOnNode(node2);
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createDisklessRscOnNode(node3);
+        Node node4 = createNode(testNode4Name, mockSatellite4);
+        createStorPool(node4, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(testNode4Name, 0L, testStorPoolName);
+
+        enterScope();
+        testRscDfn.getProps().setProp(PROP_KEY_PROTOCOL, "A", ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+        commitAndCleanUp(true);
+
+        setInUse(satelliteState2, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        String node1Str = testNodeName.displayValue;
+        String node4Str = testNode4Name.displayValue;
+        String unset = ":" + InternalApiConsts.LIVE_MIGRATE_PROTOCOL_UNSET;
+        String expectedMarker = testNode2Name.displayValue + "/" + node1Str + unset + " " +
+            testNode3Name.displayValue + "/" + node1Str + unset + " " +
+            testNode2Name.displayValue + "/" + node4Str + unset + " " +
+            testNode3Name.displayValue + "/" + node4Str + unset;
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isEqualTo(expectedMarker);
+
+        // node 4 loses its disk during the migration window: a re-apply must keep its recorded
+        // connections, their props still need the revert by unmake-available
+        enterScope();
+        node4.getResource(testRscName).getStateFlags().enableFlags(Resource.Flags.DRBD_DISKLESS);
+        commitAndCleanUp(true);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isEqualTo(expectedMarker);
+        ResourceConnection node4Conn = getRscConn(node3, node4);
+        assertThat(node4Conn).isNotNull();
+        assertThat(node4Conn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryBothDisklessWithoutDiskfulPeer() throws Exception
+    {
+        // with no diskful peer there is no connection to carry the props and nothing to prepare, so no
+        // props and no markers may be written at all
         createStorPool(testSatelliteNode, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
         createRscOnNode(testNodeName, Resource.Flags.DRBD_DISKLESS.flagValue, testDisklessStorPoolName);
         Node node2 = createSecondNode();
@@ -1228,9 +1398,10 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         );
 
         assertThat(testRscDfn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
-            .isEqualTo("yes");
-        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE))
-            .isEqualTo(testNodeName.displayValue);
+            .isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
     }
 
     @Test
@@ -1559,6 +1730,12 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         commitAndCleanUp(true);
 
         return node;
+    }
+
+    private void createDisklessRscOnNode(Node node) throws Exception
+    {
+        createStorPool(node, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(node.getName(), Resource.Flags.DRBD_DISKLESS.flagValue, testDisklessStorPoolName);
     }
 
     private void setInUse(SatelliteState stltStateRef, @Nullable Boolean inUse)
