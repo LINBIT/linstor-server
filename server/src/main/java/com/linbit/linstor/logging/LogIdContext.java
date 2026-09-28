@@ -99,6 +99,22 @@ public final class LogIdContext
     }
 
     /**
+     * Captures the log id of the current thread and returns a runnable that runs the given runnable with that log id.
+     * Meant for threads that are started on behalf of the current request.
+     */
+    public static Runnable wrap(Runnable runnable)
+    {
+        final @Nullable String logId = current();
+        return () ->
+        {
+            try (Scope ignored = open(logId))
+            {
+                runnable.run();
+            }
+        };
+    }
+
+    /**
      * Returns a flux that subscribes to the given publisher while the given log id is set in the MDC. That way
      * everything that runs synchronously during the subscription (e.g. <code>Flux.create</code> or
      * <code>Flux.defer</code> lambdas) logs with the given log id.
@@ -155,8 +171,22 @@ public final class LogIdContext
             set(value);
         }
 
+        /**
+         * Called by reactor if the subscriber context has no log id. Keeps the log id of the current thread instead
+         * of clearing it, so that signals emitted into long-lived subscriptions (e.g. event streams) are processed
+         * with the log id of the emitter.
+         */
         @Override
         public void setValue()
+        {
+            // intentionally keep the current log id
+        }
+
+        /**
+         * Called when a scope ends and the thread had no log id before. Must not delegate to {@link #setValue()}.
+         */
+        @Override
+        public void restore()
         {
             set(null);
         }

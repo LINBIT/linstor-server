@@ -16,6 +16,7 @@ import com.linbit.linstor.core.apicallhandler.controller.backup.l2l.rest.data.Ba
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.objects.remotes.LinstorRemote;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.storage.StorageException;
 import com.linbit.linstor.storage.utils.RestClient.RestOp;
 import com.linbit.linstor.storage.utils.RestHttpClient;
@@ -95,7 +96,7 @@ public class BackupShippingRestClient
                     fluxSink.error(exc);
                 }
             };
-            new Thread(run).start();
+            new Thread(LogIdContext.wrap(run)).start();
         });
     }
 
@@ -167,7 +168,7 @@ public class BackupShippingRestClient
                     fluxSink.error(exc);
                 }
             };
-            new Thread(run).start();
+            new Thread(LogIdContext.wrap(run)).start();
         });
     }
 
@@ -234,7 +235,7 @@ public class BackupShippingRestClient
                     fluxSink.error(exc);
                 }
             };
-            new Thread(run).start();
+            new Thread(LogIdContext.wrap(run)).start();
         });
     }
 

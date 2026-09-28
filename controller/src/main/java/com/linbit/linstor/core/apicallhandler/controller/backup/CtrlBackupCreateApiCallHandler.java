@@ -639,7 +639,7 @@ public class CtrlBackupCreateApiCallHandler
         if (!node.isDeleted())
         {
             Flux<ApiCallRc> flux = deleteNodeQueueAndReQueueSnapsIfNeeded(peer.getNode());
-            Thread thread = new Thread(() ->
+            Thread thread = new Thread(LogIdContext.wrap(() ->
                 flux.contextWrite(
                     LogIdContext.putCurrentIfAbsent(Context.of(
                         Peer.class,
@@ -648,7 +648,7 @@ public class CtrlBackupCreateApiCallHandler
                         "delete node queue"
                     ))
                 ).subscribe(ignoredResults -> { }, errorReporter::reportError)
-            );
+            ));
             thread.start();
         }
     }

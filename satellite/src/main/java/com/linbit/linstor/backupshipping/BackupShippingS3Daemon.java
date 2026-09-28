@@ -12,6 +12,7 @@ import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.BackupToS3;
 import com.linbit.linstor.core.objects.remotes.S3Remote;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.storage.StorageException;
 
 import java.io.IOException;
@@ -80,12 +81,12 @@ public class BackupShippingS3Daemon implements Runnable, BackupShippingDaemon
         deque = new LinkedBlockingDeque<>(DFLT_DEQUE_CAPACITY);
         handler = new DaemonHandler(deque, command);
 
-        cmdThread = new Thread(threadGroupRef, this, threadName);
+        cmdThread = new Thread(threadGroupRef, LogIdContext.wrap(this), threadName);
         restore = restoreRef;
 
         if (restore)
         {
-            s3Thread = new Thread(threadGroupRef, this::runRestoring, "backup_" + threadName);
+            s3Thread = new Thread(threadGroupRef, LogIdContext.wrap(this::runRestoring), "backup_" + threadName);
         }
         else
         {
@@ -94,7 +95,7 @@ public class BackupShippingS3Daemon implements Runnable, BackupShippingDaemon
                 throw new ImplementationError("Creating a backup must have a positive size, but was: " + size);
             }
             handler.setStdOutListener(false);
-            s3Thread = new Thread(threadGroupRef, this::runShipping, "backup_" + threadName);
+            s3Thread = new Thread(threadGroupRef, LogIdContext.wrap(this::runShipping), "backup_" + threadName);
         }
     }
 
@@ -363,7 +364,7 @@ public class BackupShippingS3Daemon implements Runnable, BackupShippingDaemon
         if (needsExtraThread)
         {
             // needed to prevent deadlock with deviceManager-thread
-            new Thread(threadGroup, run, "shutdown_" + backupName).start();
+            new Thread(threadGroup, LogIdContext.wrap(run), "shutdown_" + backupName).start();
         }
         else
         {

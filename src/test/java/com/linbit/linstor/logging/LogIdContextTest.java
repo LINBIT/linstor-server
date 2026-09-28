@@ -103,6 +103,54 @@ public class LogIdContextTest
     }
 
     @Test
+    public void emissionWithoutContextLogIdKeepsLogIdOfEmitter() throws Exception
+    {
+        // e.g. an event stream that was subscribed to at startup, emitted to by a device manager cycle
+        AtomicReference<FluxSink<String>> sinkRef = new AtomicReference<>();
+        AtomicReference<@Nullable String> seenLogId = new AtomicReference<>();
+        Flux.<String>create(sinkRef::set)
+            .map(ignored -> String.valueOf(MDC.get(ErrorReporter.LOGID)))
+            .subscribe(seenLogId::set);
+
+        AtomicReference<@Nullable String> logIdAfterEmit = new AtomicReference<>();
+        Thread emitter = new Thread(() ->
+        {
+            MDC.put(ErrorReporter.LOGID, "0e0e0e");
+            sinkRef.get().next("event");
+            logIdAfterEmit.set(MDC.get(ErrorReporter.LOGID));
+        });
+        emitter.start();
+        emitter.join();
+
+        assertThat(seenLogId.get()).isEqualTo("0e0e0e");
+        assertThat(logIdAfterEmit.get()).isEqualTo("0e0e0e");
+    }
+
+    @Test
+    public void emissionWithContextLogIdDoesNotLeakIntoEmitter() throws Exception
+    {
+        AtomicReference<FluxSink<String>> sinkRef = new AtomicReference<>();
+        AtomicReference<@Nullable String> seenLogId = new AtomicReference<>();
+        Flux.<String>create(sinkRef::set)
+            .map(ignored -> String.valueOf(MDC.get(ErrorReporter.LOGID)))
+            .contextWrite(Context.of(ErrorReporter.LOGID, "c0ffee"))
+            .subscribe(seenLogId::set);
+
+        AtomicReference<@Nullable String> logIdAfterEmit = new AtomicReference<>();
+        Thread emitter = new Thread(() ->
+        {
+            // the emitting thread has no log id
+            sinkRef.get().next("answer");
+            logIdAfterEmit.set(MDC.get(ErrorReporter.LOGID));
+        });
+        emitter.start();
+        emitter.join();
+
+        assertThat(seenLogId.get()).isEqualTo("c0ffee");
+        assertThat(logIdAfterEmit.get()).isNull();
+    }
+
+    @Test
     public void scopeUsesLogIdOfSubscriberContext()
     {
         MDC.put(ErrorReporter.LOGID, "a55e3b");

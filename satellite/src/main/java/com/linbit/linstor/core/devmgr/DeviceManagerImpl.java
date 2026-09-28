@@ -647,13 +647,16 @@ class DeviceManagerImpl implements Runnable, SystemService, DeviceManager, Devic
     {
         try (var ignore = LogIdContext.openNew())
         {
-            errLog.logDebug("DeviceManager service started");
-            devMgrLoop();
-        }
-        finally
-        {
-            runningFlag.set(false);
-            errLog.logDebug("DeviceManager service stopped");
+            try
+            {
+                errLog.logDebug("DeviceManager service started");
+                devMgrLoop();
+            }
+            finally
+            {
+                runningFlag.set(false);
+                errLog.logDebug("DeviceManager service stopped");
+            }
         }
     }
 

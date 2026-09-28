@@ -7,6 +7,7 @@ import com.linbit.extproc.OutputProxy;
 import com.linbit.linstor.LinStorException;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -52,7 +53,7 @@ public class CloneDaemon implements Runnable
         }
 
 
-        thread = new Thread(threadGroupRef, this, threadName);
+        thread = new Thread(threadGroupRef, LogIdContext.wrap(this), threadName);
     }
 
     public void start()

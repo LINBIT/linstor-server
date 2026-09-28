@@ -5,6 +5,7 @@ import com.linbit.SystemServiceStartException;
 import com.linbit.linstor.LinStorException;
 import com.linbit.linstor.LinStorRuntimeException;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.utils.ShellUtils;
 
 import java.io.IOException;
@@ -47,7 +48,7 @@ public class LineParserDaemon implements Runnable
         deque = new LinkedBlockingDeque<>(DFLT_DEQUE_CAPACITY);
         handler = new DaemonHandler(deque, command);
 
-        thread = new Thread(threadGroupRef, this, threadName);
+        thread = new Thread(threadGroupRef, LogIdContext.wrap(this), threadName);
         consumer = consumerRef;
     }
 

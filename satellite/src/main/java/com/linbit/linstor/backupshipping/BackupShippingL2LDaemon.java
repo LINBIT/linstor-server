@@ -10,6 +10,7 @@ import com.linbit.extproc.OutputProxy.StdErrEvent;
 import com.linbit.extproc.OutputProxy.StdOutEvent;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -67,7 +68,7 @@ public class BackupShippingL2LDaemon implements Runnable, BackupShippingDaemon
 
         port = portRef;
 
-        thread = new Thread(threadGroupRef, this, threadName);
+        thread = new Thread(threadGroupRef, LogIdContext.wrap(this), threadName);
         timeoutInMs = timeoutInMsRef;
         if (timeoutInMsRef != null)
         {
@@ -136,7 +137,11 @@ public class BackupShippingL2LDaemon implements Runnable, BackupShippingDaemon
             thread.start();
             if (timeoutInMs != null)
             {
-                new Thread(thread.getThreadGroup(), this::waitForConn, "waitForConn_" + thread.getName())
+                new Thread(
+                    thread.getThreadGroup(),
+                    LogIdContext.wrap(this::waitForConn),
+                    "waitForConn_" + thread.getName()
+                )
                     .start();
             }
             try
