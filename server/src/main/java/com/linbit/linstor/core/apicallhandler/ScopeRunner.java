@@ -5,6 +5,7 @@ import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiModule;
 import com.linbit.linstor.api.LinStorScope;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.transaction.TransactionException;
 import com.linbit.linstor.transaction.manager.TransactionMgr;
@@ -15,13 +16,10 @@ import com.linbit.locks.LockGuard;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
-import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.function.Function;
 
 import com.google.inject.Key;
 import com.google.inject.name.Names;
-import org.slf4j.MDC;
 import org.slf4j.event.Level;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -52,17 +50,7 @@ public class ScopeRunner
         Callable<Flux<T>> callable
     )
     {
-        return fluxInScope(scopeDescription, lockGuard, callable, true, MDC.getCopyOfContextMap());
-    }
-
-    public <T> Flux<T> fluxInTransactionalScope(
-        String scopeDescription,
-        LockGuard lockGuard,
-        Callable<Flux<T>> callable,
-        Map<String, String> logContextMap
-    )
-    {
-        return fluxInScope(scopeDescription, lockGuard, callable, true, logContextMap);
+        return fluxInScope(scopeDescription, lockGuard, callable, true);
     }
 
     public <T> Flux<T> fluxInTransactionlessScope(
@@ -71,33 +59,38 @@ public class ScopeRunner
         Callable<Flux<T>> callable
     )
     {
-        return fluxInScope(scopeDescription, lockGuard, callable, false, MDC.getCopyOfContextMap());
+        return fluxInScope(scopeDescription, lockGuard, callable, false);
     }
 
-    public <T> Flux<T> fluxInTransactionlessScope(
-        String scopeDescription,
-        LockGuard lockGuard,
-        Callable<Flux<T>> callable,
-        Map<String, String> logContextMap
-    )
-    {
-        return fluxInScope(scopeDescription, lockGuard, callable, false, logContextMap);
-    }
-
+    /**
+     * The log id of the scope is taken from the subscriber context. If the subscriber context has no log id, the log
+     * id of the thread assembling this flux is used instead and added to the context of the inner flux so that
+     * reactor can restore it after thread hops.
+     */
     public <T> Flux<T> fluxInScope(
         String scopeDescription,
         LockGuard lockGuard,
         Callable<Flux<T>> callable,
-        boolean transactional,
-        Map<String, String> logContextMap
+        boolean transactional
     )
     {
-        return Mono.deferContextual(Mono::just)
-            .flatMapMany(subscriberContext -> Mono
-                .fromCallable(() ->
-                    doInScope(subscriberContext, scopeDescription, lockGuard, callable, transactional, logContextMap))
-                .flatMapMany(Function.identity())
-            )
+        final @Nullable String assemblyLogId = LogIdContext.current();
+        return Flux.deferContextual(subscriberContext ->
+            {
+                @Nullable String ctxLogId = LogIdContext.fromContext(subscriberContext);
+                @Nullable String logId = ctxLogId == null ? assemblyLogId : ctxLogId;
+                return Mono
+                    .fromCallable(() ->
+                    {
+                        try (LogIdContext.Scope ignored = LogIdContext.open(logId))
+                        {
+                            return doInScope(subscriberContext, scopeDescription, lockGuard, callable, transactional);
+                        }
+                    })
+                    .flatMapMany(flux -> LogIdContext.subscribeWith(flux, logId))
+                    .contextWrite(ctx -> LogIdContext.putIfAbsent(ctx, logId));
+            }
+        )
             .checkpoint(scopeDescription);
     }
 
@@ -107,12 +100,10 @@ public class ScopeRunner
         String scopeDescription,
         LockGuard lockGuard,
         Callable<Flux<T>> callable,
-        boolean transactional,
-        Map<String, String> logContextMap
+        boolean transactional
     )
         throws Exception
     {
-        MDC.setContextMap(logContextMap);
         String apiCallName = subscriberContext.get(ApiModule.API_CALL_NAME);
         @Nullable Peer peer = subscriberContext.getOrDefault(Peer.class, null);
         @Nullable Long apiCallId = subscriberContext.getOrDefault(ApiModule.API_CALL_ID, null);
@@ -216,7 +207,6 @@ public class ScopeRunner
             {
                 throw caughtImplError;
             }
-            MDC.remove(ErrorReporter.LOGID);
         }
 
         return ret;

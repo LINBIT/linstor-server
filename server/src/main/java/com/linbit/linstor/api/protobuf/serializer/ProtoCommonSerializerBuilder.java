@@ -69,6 +69,7 @@ import com.linbit.linstor.logging.ErrorReport;
 import com.linbit.linstor.logging.ErrorReportResult;
 import com.linbit.linstor.logging.ErrorReportSortBy;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.proto.MsgHeaderOuterClass;
 import com.linbit.linstor.proto.common.ApiCallResponseOuterClass;
 import com.linbit.linstor.proto.common.BCacheRscOuterClass.BCacheRsc;
@@ -253,6 +254,11 @@ public class ProtoCommonSerializerBuilder implements CommonSerializer.CommonSeri
                 .setMsgType(MsgHeaderOuterClass.MsgHeader.MsgType.API_CALL)
                 .setApiCallId(apiCallId)
                 .setMsgContent(msgContent);
+        }
+        @Nullable String logId = LogIdContext.current();
+        if (logId != null)
+        {
+            headerBuilder.setLogId(logId);
         }
         headerBuilder
             .build()

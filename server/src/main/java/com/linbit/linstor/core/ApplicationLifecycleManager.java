@@ -6,6 +6,7 @@ import com.linbit.WorkerPool;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.systemstarter.StartupInitializer;
 import com.linbit.utils.CollectionUtils;
 
@@ -16,7 +17,6 @@ import jakarta.inject.Singleton;
 import java.util.ArrayList;
 import java.util.concurrent.locks.ReadWriteLock;
 
-import org.slf4j.MDC;
 import org.slf4j.event.Level;
 
 @Singleton
@@ -261,7 +261,7 @@ public class ApplicationLifecycleManager
         @Override
         public void run()
         {
-            try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+            try (var ignore = LogIdContext.openNew())
             {
                 lfCycMgr.executeShutdown();
             }

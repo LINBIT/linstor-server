@@ -40,4 +40,8 @@ message MsgHeader
     //
     // For ONEWAY and API_CALL messages, this is the name of the API call to execute.
     optional string msg_content = 3;
+
+    // Log id of the request this message belongs to, used as the receiver's log id so that the log entries of both
+    // peers can be correlated. Answers and completions carry the log id of their API_CALL.
+    optional string log_id = 4;
 }

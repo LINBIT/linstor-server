@@ -2,6 +2,7 @@ package com.linbit.linstor.proto;
 
 import com.linbit.ImplementationError;
 import com.linbit.linstor.LinStorException;
+import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCall;
 import com.linbit.linstor.api.ApiCallRc;
 import com.linbit.linstor.api.ApiCallRcImpl;
@@ -18,6 +19,7 @@ import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.ResponseUtils;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.IllegalMessageStateException;
 import com.linbit.linstor.netcom.Message;
 import com.linbit.linstor.netcom.MessageProcessor;
@@ -39,11 +41,9 @@ import java.net.InetSocketAddress;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.locks.LockSupport;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.google.protobuf.InvalidProtocolBufferException;
-import org.slf4j.MDC;
 import org.slf4j.event.Level;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Hooks;
@@ -282,9 +282,18 @@ public class CommonMessageProcessor implements MessageProcessor
         ByteArrayInputStream msgDataIn = new ByteArrayInputStream(msgData);
 
         MsgHeaderOuterClass.MsgHeader header = MsgHeaderOuterClass.MsgHeader.parseDelimitedFrom(msgDataIn);
-        String apiCallLogId = header.hasApiCallId() ?
-            String.format("%06x", header.getApiCallId()) : ErrorReporter.getNewLogId();
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, apiCallLogId))
+        String apiCallLogId;
+        if (header.hasLogId())
+        {
+            apiCallLogId = header.getLogId();
+        }
+        else
+        {
+            // peer does not send log ids yet
+            apiCallLogId = header.hasApiCallId() ?
+                String.format("%06x", header.getApiCallId()) : ErrorReporter.getNewLogId();
+        }
+        try (var ignore = LogIdContext.open(apiCallLogId))
         {
             MsgType msgType = header.getMsgType();
 
@@ -382,7 +391,7 @@ public class CommonMessageProcessor implements MessageProcessor
         errorLog.logDebug("Peer %s, %s '%s' start (seq %d)", peer, apiCallDescription, apiCallName, peerSeq);
 
         ApiEntry apiMapEntry = apiCallMap.get(apiCallName);
-        String apicallLogId = MDC.get(ErrorReporter.LOGID);
+        final @Nullable String apicallLogId = LogIdContext.current();
 
         if (apiMapEntry != null)
         {
@@ -482,11 +491,15 @@ public class CommonMessageProcessor implements MessageProcessor
                 .doOnNext(ignored ->
                     errorLog.logDebug("Dropping message generated for oneway call '" + apiCallName + "'"));
 
-        return flux.doOnTerminate(() ->
-        {
-            MDC.put(ErrorReporter.LOGID, apicallLogId);
-            errorLog.logDebug("Peer %s, %s '%s' end", peer, apiCallDescription, apiCallName);
-        });
+        return flux
+            .doOnTerminate(() ->
+            {
+                try (var ignore = LogIdContext.open(apicallLogId))
+                {
+                    errorLog.logDebug("Peer %s, %s '%s' end", peer, apiCallDescription, apiCallName);
+                }
+            })
+            .contextWrite(ctx -> LogIdContext.putIfAbsent(ctx, apicallLogId));
     }
 
     private Flux<byte[]> execute(
@@ -499,26 +512,28 @@ public class CommonMessageProcessor implements MessageProcessor
     {
         Flux<byte[]> flux;
         BaseApiCall apiObj = apiMapEntry.apiCall;
-        final var logContextMap = MDC.getCopyOfContextMap();
+        final @Nullable String logId = LogIdContext.current();
         if (apiObj instanceof ApiCall apiCall)
         {
             flux = scopeRunner.fluxInScope(
                 "Execute single-stage API " + apiCallName,
                 LockGuard.createDeferred(),
                 () -> executeNonReactive(apiCall, msgDataIn),
-                apiMapEntry.transactional,
-                logContextMap
+                apiMapEntry.transactional
             );
         }
         else
         if (apiObj instanceof ApiCallReactive apiCallReactive)
         {
             Flux<byte[]> executionFlux = Mono
-                .fromCallable(() -> {
-                    MDC.setContextMap(logContextMap);
-                    return apiCallReactive.executeReactive(msgDataIn);
+                .fromCallable(() ->
+                {
+                    try (var ignore = LogIdContext.open(logId))
+                    {
+                        return apiCallReactive.executeReactive(msgDataIn);
+                    }
                 })
-                .flatMapMany(Function.identity());
+                .flatMapMany(reactiveFlux -> LogIdContext.subscribeWith(reactiveFlux, logId));
 
             flux = respond ?
                 executionFlux.switchIfEmpty(Flux.just(makeNoResponseMessage(apiCallName, apiCallId))) :

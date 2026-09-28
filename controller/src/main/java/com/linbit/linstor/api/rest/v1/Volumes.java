@@ -12,7 +12,6 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlPropsInfoApiCallHan
 import com.linbit.linstor.core.apicallhandler.controller.CtrlVlmListApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.ResourceList;
 import com.linbit.linstor.core.apis.VolumeApi;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.DefaultValue;
@@ -38,7 +37,6 @@ import java.util.stream.Stream;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -100,7 +98,6 @@ public class Volumes
 
         RequestHelper.safeAsyncResponse(asyncResponse, () ->
         {
-            MDC.put(ErrorReporter.LOGID, ErrorReporter.getNewLogId());
             Flux<ResourceList> flux = ctrlVlmListApiCallHandler.listVlms(
                     nodes,
                     Collections.emptyList(),

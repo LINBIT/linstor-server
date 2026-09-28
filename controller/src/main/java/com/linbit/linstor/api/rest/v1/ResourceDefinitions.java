@@ -52,7 +52,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.gson.JsonParseException;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -208,30 +207,27 @@ public class ResourceDefinitions
     )
         throws IOException
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            JsonGenTypes.ResourceDefinitionModify modifyData =
-                objectMapper.readValue(jsonData, JsonGenTypes.ResourceDefinitionModify.class);
+        JsonGenTypes.ResourceDefinitionModify modifyData =
+            objectMapper.readValue(jsonData, JsonGenTypes.ResourceDefinitionModify.class);
 
-            Flux<ApiCallRc> flux = ctrlApiCallHandler.modifyRscDfn(
-                    null,
-                    rscName,
-                    modifyData.drbd_port,
-                    modifyData.override_props,
-                    new HashSet<>(modifyData.delete_props),
-                    new HashSet<>(modifyData.delete_namespaces),
-                    modifyData.layer_stack,
-                    modifyData.drbd_peer_slots == null ? null : modifyData.drbd_peer_slots.shortValue(),
-                    modifyData.resource_group
-                );
-
-            requestHelper.doFlux(
-                ApiConsts.API_MOD_RSC_DFN,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
+        Flux<ApiCallRc> flux = ctrlApiCallHandler.modifyRscDfn(
+                null,
+                rscName,
+                modifyData.drbd_port,
+                modifyData.override_props,
+                new HashSet<>(modifyData.delete_props),
+                new HashSet<>(modifyData.delete_namespaces),
+                modifyData.layer_stack,
+                modifyData.drbd_peer_slots == null ? null : modifyData.drbd_peer_slots.shortValue(),
+                modifyData.resource_group
             );
-        }
+
+        requestHelper.doFlux(
+            ApiConsts.API_MOD_RSC_DFN,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
+        );
     }
 
     @DELETE
@@ -241,17 +237,14 @@ public class ResourceDefinitions
         @Suspended final AsyncResponse asyncResponse,
         @PathParam("rscName") String rscName)
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Flux<ApiCallRc> flux = ctrlRscDfnDeleteApiCallHandler.deleteResourceDefinition(rscName);
+        Flux<ApiCallRc> flux = ctrlRscDfnDeleteApiCallHandler.deleteResourceDefinition(rscName);
 
-            requestHelper.doFlux(
-                ApiConsts.API_DEL_RSC_DFN,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux)
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_DEL_RSC_DFN,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux)
+        );
     }
 
     @GET
@@ -358,7 +351,7 @@ public class ResourceDefinitions
         String jsonData
     ) throws IOException
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.ResourceDefinitionCloneRequest requestData =
                 objectMapper.readValue(jsonData, JsonGenTypes.ResourceDefinitionCloneRequest.class);

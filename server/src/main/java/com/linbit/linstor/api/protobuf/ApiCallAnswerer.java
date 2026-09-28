@@ -1,9 +1,11 @@
 package com.linbit.linstor.api.protobuf;
 
+import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCallRc;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.ApiModule;
 import com.linbit.linstor.api.interfaces.serializer.CommonSerializer;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.proto.MsgHeaderOuterClass.MsgHeader;
 
@@ -38,12 +40,16 @@ public class ApiCallAnswerer
     public void writeAnswerHeader(OutputStream out, String apiCallName)
         throws IOException
     {
-        MsgHeader header = MsgHeader.newBuilder()
+        MsgHeader.Builder headerBuilder = MsgHeader.newBuilder()
             .setMsgType(MsgHeader.MsgType.ANSWER)
             .setApiCallId(apiCallIdProvider.get())
-            .setMsgContent(apiCallName)
-            .build();
-        header.writeDelimitedTo(out);
+            .setMsgContent(apiCallName);
+        @Nullable String logId = LogIdContext.current();
+        if (logId != null)
+        {
+            headerBuilder.setLogId(logId);
+        }
+        headerBuilder.build().writeDelimitedTo(out);
     }
 
     public void answerApiCallRc(ApiCallRc apiCallRc)

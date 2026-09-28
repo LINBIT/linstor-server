@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -64,8 +63,7 @@ public class CtrlExecNodeApiCallHandler
         return scopeRunner.fluxInTransactionlessScope(
             "execute drbd-reactorctl",
             lockGuardFactory.buildDeferred(LockType.READ, LockObj.NODES_MAP),
-            () -> nodeExecDrbdReactorInScope(nodeNames, command, config, wait),
-            MDC.getCopyOfContextMap()
+            () -> nodeExecDrbdReactorInScope(nodeNames, command, config, wait)
         );
     }
 

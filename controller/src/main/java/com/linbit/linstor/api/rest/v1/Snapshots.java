@@ -13,7 +13,6 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotDeleteApiCa
 import com.linbit.linstor.core.apicallhandler.controller.req.CreateMultiSnapRequest;
 import com.linbit.linstor.core.apicallhandler.controller.req.CreateMultiSnapRequest.SnapReq;
 import com.linbit.linstor.core.apis.SnapshotDefinitionListItemApi;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -41,7 +40,6 @@ import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Path("v1/resource-definitions/{rscName}/snapshots")
@@ -143,7 +141,7 @@ public class Snapshots
         @Nullable String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.Snapshot snapData = objectMapper.readValue(jsonData, JsonGenTypes.Snapshot.class);
 
@@ -185,22 +183,19 @@ public class Snapshots
         @DefaultValue("false") @QueryParam("delete_empty_resource_definition") boolean deleteEmptyRscDfn
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Flux<ApiCallRc> responses = ctrlSnapshotDeleteApiCallHandler.deleteSnapshot(
-                rscName,
-                snapName,
-                nodeNames,
-                deleteEmptyRscDfn
-            );
+        Flux<ApiCallRc> responses = ctrlSnapshotDeleteApiCallHandler.deleteSnapshot(
+            rscName,
+            snapName,
+            nodeNames,
+            deleteEmptyRscDfn
+        );
 
-            requestHelper.doFlux(
-                ApiConsts.API_DEL_SNAPSHOT,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(responses)
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_DEL_SNAPSHOT,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(responses)
+        );
     }
 
     @PUT
@@ -215,25 +210,22 @@ public class Snapshots
     )
         throws IOException
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            JsonGenTypes.SnapshotModify modifyData =
-                objectMapper.readValue(jsonData, JsonGenTypes.SnapshotModify.class);
+        JsonGenTypes.SnapshotModify modifyData =
+            objectMapper.readValue(jsonData, JsonGenTypes.SnapshotModify.class);
 
-            Flux<ApiCallRc> flux = ctrlSnapshotApiCallHandler.modify(
-                    rscName,
-                    snapName,
-                    modifyData.override_props,
-                    new HashSet<>(modifyData.delete_props),
-                    new HashSet<>(modifyData.delete_namespaces)
-                );
-
-            requestHelper.doFlux(
-                ApiConsts.API_MOD_SNAPSHOT,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
+        Flux<ApiCallRc> flux = ctrlSnapshotApiCallHandler.modify(
+                rscName,
+                snapName,
+                modifyData.override_props,
+                new HashSet<>(modifyData.delete_props),
+                new HashSet<>(modifyData.delete_namespaces)
             );
-        }
+
+        requestHelper.doFlux(
+            ApiConsts.API_MOD_SNAPSHOT,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
+        );
     }
 }

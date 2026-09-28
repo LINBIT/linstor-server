@@ -55,7 +55,6 @@ import java.util.stream.Stream;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -223,7 +222,7 @@ public class Nodes
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.Node data = objectMapper.readValue(jsonData, JsonGenTypes.Node.class);
             Flux<ApiCallRc> flux = ctrlNodeCrtApiCallHandler
@@ -286,7 +285,7 @@ public class Nodes
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.NodeModify modifyData = objectMapper.readValue(jsonData, JsonGenTypes.NodeModify.class);
 

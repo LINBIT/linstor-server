@@ -49,6 +49,7 @@ io.fabric8:kubernetes-model-core:7.9.0=compileClasspath,runtimeClasspath
 io.fabric8:kubernetes-model-extensions:7.9.0=compileClasspath,runtimeClasspath
 io.fabric8:zjsonpatch:7.9.0=compileClasspath,runtimeClasspath
 io.hotmoka:toml4j:0.7.3=compileClasspath,runtimeClasspath
+io.micrometer:context-propagation:1.2.1=compileClasspath,runtimeClasspath
 io.projectreactor:reactor-bom:2025.0.8=compileClasspath,runtimeClasspath
 io.projectreactor:reactor-core:3.8.8=compileClasspath,runtimeClasspath
 io.prometheus:simpleclient:0.16.0=compileClasspath,runtimeClasspath

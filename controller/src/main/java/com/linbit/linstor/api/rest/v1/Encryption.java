@@ -5,7 +5,6 @@ import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.rest.v1.serializer.JsonGenTypes;
 import com.linbit.linstor.api.rest.v1.utils.ApiCallRcRestUtils;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlConfApiCallHandler;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -24,7 +23,6 @@ import java.io.IOException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Path("v1/encryption")
@@ -78,7 +76,7 @@ public class Encryption
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.PassPhraseCreate passPhraseCreate = objectMapper
                 .readValue(jsonData, JsonGenTypes.PassPhraseCreate.class);
@@ -110,7 +108,7 @@ public class Encryption
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.PassPhraseCreate passPhraseCreate = objectMapper
                 .readValue(jsonData, JsonGenTypes.PassPhraseCreate.class);
@@ -142,7 +140,7 @@ public class Encryption
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             String passPhrase = objectMapper.readValue(jsonData, String.class);
             Flux<ApiCallRc> flux = ctrlConfApiCallHandler.enterPassphrase(passPhrase);

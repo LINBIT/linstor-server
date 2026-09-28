@@ -22,7 +22,6 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlPropsInfoApiCallHan
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscGrpApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apis.ResourceGroupApi;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -52,7 +51,6 @@ import java.util.stream.Stream;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -210,32 +208,29 @@ public class ResourceGroups
     )
         throws IOException
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            JsonGenTypes.ResourceGroupModify modifyData = objectMapper.readValue(
-                jsonData,
-                JsonGenTypes.ResourceGroupModify.class
-            );
-            AutoSelectFilterApi modifyAutoSelectFilter = selectFilterToApi(modifyData.select_filter);
-            Flux<ApiCallRc> flux = ctrlRscGrpApiCallHandler.modify(
-                rscGrpName,
-                modifyData.description,
-                modifyData.override_props,
-                new HashSet<>(modifyData.delete_props),
-                new HashSet<>(modifyData.delete_namespaces),
-                modifyAutoSelectFilter,
-                parsePeerSlots(modifyData.peer_slots),
-                modifyData.copy_all_snaps != null && modifyData.copy_all_snaps,
-                modifyData.snap_names
-            );
+        JsonGenTypes.ResourceGroupModify modifyData = objectMapper.readValue(
+            jsonData,
+            JsonGenTypes.ResourceGroupModify.class
+        );
+        AutoSelectFilterApi modifyAutoSelectFilter = selectFilterToApi(modifyData.select_filter);
+        Flux<ApiCallRc> flux = ctrlRscGrpApiCallHandler.modify(
+            rscGrpName,
+            modifyData.description,
+            modifyData.override_props,
+            new HashSet<>(modifyData.delete_props),
+            new HashSet<>(modifyData.delete_namespaces),
+            modifyAutoSelectFilter,
+            parsePeerSlots(modifyData.peer_slots),
+            modifyData.copy_all_snaps != null && modifyData.copy_all_snaps,
+            modifyData.snap_names
+        );
 
-            requestHelper.doFlux(
-                ApiConsts.API_MOD_RSC_GRP,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_MOD_RSC_GRP,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
+        );
     }
 
     @DELETE
@@ -266,7 +261,7 @@ public class ResourceGroups
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.ResourceGroupSpawn rscGrpSpwn = objectMapper.readValue(
                 jsonData,
@@ -311,13 +306,11 @@ public class ResourceGroups
         @PathParam("rscGrpName") String rscGrpName
     )
     {
-        MDC.put(ErrorReporter.LOGID, ErrorReporter.getNewLogId());
         Mono<Response> flux = ctrlRscGrpApiCallHandler.queryMaxVlmSize(
             rscGrpName
         )
             .flatMap(apiCallRcWith ->
             {
-                MDC.setContextMap(MDC.getCopyOfContextMap());
                 Response resp;
                 if (apiCallRcWith.hasApiCallRc())
                 {

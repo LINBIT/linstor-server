@@ -42,7 +42,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -140,8 +139,7 @@ public class DrbdAdjustBlockedPortHandler
             ret = scopeRunner.fluxInTransactionalScope(
                 "Repick DRBD port after blocked-port signal",
                 lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
-                () -> repickPortsInTransaction(rsc, blocked),
-                MDC.getCopyOfContextMap()
+                () -> repickPortsInTransaction(rsc, blocked)
             ).then();
         }
         return ret;

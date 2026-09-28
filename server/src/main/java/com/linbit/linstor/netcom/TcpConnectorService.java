@@ -14,6 +14,7 @@ import com.linbit.linstor.core.objects.NetInterface;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.types.TcpPortNumber;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.TcpConnectorPeer.ReadState;
 
 import java.io.IOException;
@@ -47,7 +48,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import org.slf4j.MDC;
 import org.slf4j.event.Level;
 
 import static java.nio.channels.SelectionKey.OP_ACCEPT;
@@ -403,7 +403,7 @@ public class TcpConnectorService implements Runnable, TcpConnector
         ArrayList<Peer> peersWithFinishedMessages = new ArrayList<>();
         while (!shutdownFlag.get())
         {
-            try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+            try (var ignore = LogIdContext.openNew())
             {
                 try
                 {

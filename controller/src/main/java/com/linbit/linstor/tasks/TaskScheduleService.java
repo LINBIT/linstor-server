@@ -8,6 +8,7 @@ import com.linbit.SystemServiceStartException;
 import com.linbit.linstor.ControllerDatabase;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -23,7 +24,6 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
-import org.slf4j.MDC;
 import org.slf4j.event.Level;
 
 @Singleton
@@ -437,7 +437,7 @@ public class TaskScheduleService implements SystemService, Runnable
         }
 
         long rescheduleAt = scheduledAt + DEFAULT_RETRY_DELAY;
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try (var ignore = LogIdContext.openNew())
         {
             rescheduleAt = task.run(scheduledAt);
         }

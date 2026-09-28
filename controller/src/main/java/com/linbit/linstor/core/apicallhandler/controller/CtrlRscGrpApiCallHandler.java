@@ -109,7 +109,6 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Singleton
@@ -540,8 +539,7 @@ public class CtrlRscGrpApiCallHandler
                     copyAllSnapsRef,
                     snapNamesToCopyRef,
                     context
-                ),
-                MDC.getCopyOfContextMap()
+                )
             )
             .transform(responses -> responseConverter.reportingExceptions(context, responses));
     }
@@ -1274,8 +1272,7 @@ public class CtrlRscGrpApiCallHandler
                     .fluxInTransactionlessScope(
                         "Query max volume size",
                         lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.NODES_MAP, LockObj.STOR_POOL_DFN_MAP),
-                        () -> queryMaxVlmSizeInScope(rscGrpNameRef, thinFreeCapacities),
-                        MDC.getCopyOfContextMap()
+                        () -> queryMaxVlmSizeInScope(rscGrpNameRef, thinFreeCapacities)
                     )
             );
     }
@@ -1316,8 +1313,7 @@ public class CtrlRscGrpApiCallHandler
                                 LockObj.NODES_MAP,
                                 LockObj.STOR_POOL_DFN_MAP
                             ),
-                            () -> querySizeInfoInTransaction(querySizeInfoReqRef, thinFreeCapacities),
-                            MDC.getCopyOfContextMap()
+                            () -> querySizeInfoInTransaction(querySizeInfoReqRef, thinFreeCapacities)
                         )
                 );
         }
@@ -1382,8 +1378,7 @@ public class CtrlRscGrpApiCallHandler
                                 LockObj.NODES_MAP,
                                 LockObj.STOR_POOL_DFN_MAP
                             ),
-                            () -> queryAllSizeInfoInTransaction(thinFreeCapacities, queryAllSizeInfoReqRef),
-                            MDC.getCopyOfContextMap()
+                            () -> queryAllSizeInfoInTransaction(thinFreeCapacities, queryAllSizeInfoReqRef)
                         )
                 );
         }

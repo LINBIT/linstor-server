@@ -2,12 +2,12 @@ package com.linbit.extproc;
 
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-import org.slf4j.MDC;
 
 /**
  * Logs and saves the output of external commands
@@ -73,7 +73,7 @@ public class OutputReceiver implements OutputHandler
     @Override
     public void run()
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, logId))
+        try (var ignore = LogIdContext.open(logId))
         {
             int lineOffset = 0;
             int lastSearchPos = 0;

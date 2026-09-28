@@ -21,6 +21,7 @@ import com.linbit.linstor.core.repository.NodeRepository;
 import com.linbit.linstor.core.repository.SystemConfRepository;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.tasks.TaskScheduleService.Task;
@@ -180,12 +181,12 @@ public class ReconnectorTask implements Task
             {
                 backupShipAbortHandler.abortAllShippingPrivileged(node, true)
                     .contextWrite(
-                        Context.of(
+                        LogIdContext.putCurrentIfAbsent(Context.of(
                             ApiModule.API_CALL_NAME,
                             "Abort currently shipped snapshots",
                             Peer.class,
                             peer
-                        )
+                        ))
                     )
                     .subscribe();
             }
@@ -546,12 +547,12 @@ public class ReconnectorTask implements Task
         {
             Peer peer = pair.objB;
             pair.objA.contextWrite(
-                Context.of(
+                LogIdContext.putCurrentIfAbsent(Context.of(
                     ApiModule.API_CALL_NAME,
                     "Recon:AutoEvicting",
                     Peer.class,
                     peer
-                )
+                ))
             )
             .subscribe();
         }

@@ -46,7 +46,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.getRscDescription;
@@ -149,8 +148,7 @@ public class CtrlRscDeleteApiHelper
             .fluxInTransactionlessScope(
                 "Update for resource deletion",
                 lockGuardFactory.buildDeferred(LockType.READ, LockObj.RSC_DFN_MAP),
-                () -> updateSatellitesInScope(contextRef, nodeNames, rscName),
-                MDC.getCopyOfContextMap()
+                () -> updateSatellitesInScope(contextRef, nodeNames, rscName)
             );
     }
 

@@ -8,6 +8,7 @@ import com.linbit.linstor.api.ApiRcUtils;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -443,6 +444,12 @@ public class BackgroundRunner
         private void initializeSubscriberContext(String descriptionRef)
         {
             subscriberContext.put(ApiModule.API_CALL_NAME, descriptionRef);
+            // background fluxes are subscribed later from another thread, keep the log id of the creator
+            @Nullable String logId = LogIdContext.current();
+            if (logId != null)
+            {
+                subscriberContext.put(ErrorReporter.LOGID, logId);
+            }
         }
 
         private void runDeferredFlux()

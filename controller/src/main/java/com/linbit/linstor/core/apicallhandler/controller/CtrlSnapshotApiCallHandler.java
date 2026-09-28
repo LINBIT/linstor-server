@@ -47,7 +47,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Singleton
@@ -179,8 +178,7 @@ public class CtrlSnapshotApiCallHandler
                     deletePropKeys,
                     deleteNamespaces,
                     context
-                ),
-                MDC.getCopyOfContextMap()
+                )
             )
             .transform(responses -> responseConverter.reportingExceptions(context, responses));
     }

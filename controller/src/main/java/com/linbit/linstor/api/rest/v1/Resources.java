@@ -23,7 +23,6 @@ import com.linbit.linstor.core.apis.ResourceApi;
 import com.linbit.linstor.core.apis.ResourceWithPayloadApi;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.DiskfulBy;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -52,7 +51,6 @@ import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Path("v1/resource-definitions/{rscName}/resources")
@@ -220,7 +218,7 @@ public class Resources
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             List<JsonGenTypes.ResourceCreate> rscList = Arrays.asList(
                 objectMapper.readValue(jsonData, JsonGenTypes.ResourceCreate[].class)
@@ -263,7 +261,7 @@ public class Resources
         String jsonData
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             // stuff single resource in a array and forward to the multiple resource creator
             JsonGenTypes.ResourceCreate rscData = objectMapper.readValue(jsonData, JsonGenTypes.ResourceCreate.class);
@@ -326,17 +324,14 @@ public class Resources
         @DefaultValue("false") @QueryParam("keep_tiebreaker") boolean keepTiebreakerRef
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Flux<ApiCallRc> flux = ctrlRscDeleteApiCallHandler.deleteResource(nodeName, rscName, keepTiebreakerRef);
+        Flux<ApiCallRc> flux = ctrlRscDeleteApiCallHandler.deleteResource(nodeName, rscName, keepTiebreakerRef);
 
-            requestHelper.doFlux(
-                ApiConsts.API_DEL_RSC,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux)
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_DEL_RSC,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux)
+        );
     }
 
     @DELETE
@@ -348,20 +343,17 @@ public class Resources
             boolean deleteEmptyRscDfn
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Flux<ApiCallRc> flux = ctrlRscDfnDeleteApiCallHandler.truncateResourceDefinition(
-                rscName,
-                deleteEmptyRscDfn
-            );
+        Flux<ApiCallRc> flux = ctrlRscDfnDeleteApiCallHandler.truncateResourceDefinition(
+            rscName,
+            deleteEmptyRscDfn
+        );
 
-            requestHelper.doFlux(
-                ApiConsts.API_TRUNCATE_RSC_DFN,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux)
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_TRUNCATE_RSC_DFN,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux)
+        );
     }
 
     @POST
@@ -375,7 +367,7 @@ public class Resources
     )
     {
         JsonGenTypes.ResourceMakeAvailable rscData;
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             rscData = objectMapper.readValue(jsonData, JsonGenTypes.ResourceMakeAvailable.class);
 
@@ -412,17 +404,14 @@ public class Resources
         @PathParam("rscName") String rscNameRef
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Flux<ApiCallRc> flux = ctrlRscUnmakeAvailableApiCallHandler
-                .unmakeResourceAvailable(nodeNameRef, rscNameRef);
-            requestHelper.doFlux(
-                ApiConsts.API_UNMAKE_RSC_AVAIL,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
-            );
-        }
+        Flux<ApiCallRc> flux = ctrlRscUnmakeAvailableApiCallHandler
+            .unmakeResourceAvailable(nodeNameRef, rscNameRef);
+        requestHelper.doFlux(
+            ApiConsts.API_UNMAKE_RSC_AVAIL,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux, Response.Status.OK)
+        );
     }
 
     @PUT

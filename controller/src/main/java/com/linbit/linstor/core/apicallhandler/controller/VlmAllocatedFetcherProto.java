@@ -45,7 +45,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.function.Tuple2;
@@ -111,8 +110,7 @@ public class VlmAllocatedFetcherProto implements VlmAllocatedFetcher
                 "Fetch volume allocated",
                 LockGuard.createDeferred(
                     nodesMapLock.readLock(), rscDfnMapLock.readLock(), storPoolDfnMapLock.readLock()),
-                requestsSupplier,
-                MDC.getCopyOfContextMap()
+                requestsSupplier
             )
             .collect(Collectors.toList())
             .map(this::parseVlmAllocated);

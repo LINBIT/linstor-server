@@ -58,6 +58,7 @@ import com.linbit.linstor.layer.DeviceLayer;
 import com.linbit.linstor.layer.DeviceLayer.NotificationListener;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdEventService;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.storage.StorageException;
@@ -94,7 +95,6 @@ import java.util.concurrent.locks.ReadWriteLock;
 import java.util.stream.Collectors;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import org.slf4j.MDC;
 import org.slf4j.event.Level;
 import reactor.core.publisher.FluxSink;
 import reactor.core.scheduler.Scheduler;
@@ -645,7 +645,7 @@ class DeviceManagerImpl implements Runnable, SystemService, DeviceManager, Devic
     @Override
     public void run()
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try (var ignore = LogIdContext.openNew())
         {
             errLog.logDebug("DeviceManager service started");
             devMgrLoop();
@@ -683,7 +683,7 @@ class DeviceManagerImpl implements Runnable, SystemService, DeviceManager, Devic
                 }
             }
 
-            try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+            try (var ignore = LogIdContext.openNew())
             {
                 errLog.logInfo("Begin DeviceManager cycle %d", cycleNr);
                 boolean fullSyncApplied = fullSyncFlag.getAndSet(false);

@@ -45,6 +45,7 @@ import com.linbit.linstor.event.serializer.protobuf.common.ResourceStateEventSer
 import com.linbit.linstor.event.serializer.protobuf.common.VolumeDiskStateEventSerializer;
 import com.linbit.linstor.layer.LayerSizeCalculatorModule;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.logging.LoggingModule;
 import com.linbit.linstor.logging.StdErrorReporter;
 import com.linbit.linstor.modularcrypto.ModularCryptoProvider;
@@ -427,6 +428,7 @@ public final class Controller
         Path sentryFilePath = Paths.get(cfg.getConfigDir(), "sentry.properties");
         System.setProperty("sentry.properties.file", sentryFilePath.toString());
 
+        LogIdContext.enableReactorPropagation();
         MDC.put(ErrorReporter.LOGID, "ffffff");
         StdErrorReporter errorLog = new StdErrorReporter(
             LinStor.CONTROLLER_MODULE,

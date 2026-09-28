@@ -14,7 +14,6 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlVlmDfnModifyApiCall
 import com.linbit.linstor.core.apis.ResourceDefinitionApi;
 import com.linbit.linstor.core.apis.VolumeDefinitionApi;
 import com.linbit.linstor.core.apis.VolumeDefinitionWithCreationPayload;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -40,7 +39,6 @@ import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Path("v1/resource-definitions/{rscName}/volume-definitions")
@@ -166,7 +164,7 @@ public class VolumeDefinitions
         String dataJson
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.VolumeDefinitionCreate vlmDfnData = objectMapper.readValue(
                 dataJson,
@@ -202,7 +200,7 @@ public class VolumeDefinitions
         String dataJson
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.VolumeDefinitionModify vlmDfnData = objectMapper
                 .readValue(dataJson, JsonGenTypes.VolumeDefinitionModify.class);
@@ -239,17 +237,14 @@ public class VolumeDefinitions
         @PathParam("vlmNr") int vlmNr
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Flux<ApiCallRc> flux = ctrlVlmDfnDeleteApiCallHandler.deleteVolumeDefinition(rscName, vlmNr);
+        Flux<ApiCallRc> flux = ctrlVlmDfnDeleteApiCallHandler.deleteVolumeDefinition(rscName, vlmNr);
 
-            requestHelper.doFlux(
-                ApiConsts.API_DEL_VLM_DFN,
-                request,
-                asyncResponse,
-                ApiCallRcRestUtils.mapToMonoResponse(flux)
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_DEL_VLM_DFN,
+            request,
+            asyncResponse,
+            ApiCallRcRestUtils.mapToMonoResponse(flux)
+        );
     }
 
     @GET
@@ -283,7 +278,7 @@ public class VolumeDefinitions
         String dataJson
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.VolumeDefinitionModifyPassphrase vlmDfnData = objectMapper
                 .readValue(dataJson, JsonGenTypes.VolumeDefinitionModifyPassphrase.class);

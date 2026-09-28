@@ -17,6 +17,7 @@ import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.core.CoreModule;
 import com.linbit.linstor.core.DrbdStateChange;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -28,7 +29,6 @@ import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import org.slf4j.MDC;
 
 @Singleton
 public class DrbdEventService implements SystemService, Runnable, DrbdStateStore
@@ -101,7 +101,7 @@ public class DrbdEventService implements SystemService, Runnable, DrbdStateStore
         while (running)
         {
             Event event;
-            try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+            try (var ignore = LogIdContext.openNew())
             {
                 event = eventDeque.take();
                 if (event instanceof StdOutEvent stdOutEvent)

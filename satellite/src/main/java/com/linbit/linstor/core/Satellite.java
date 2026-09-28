@@ -41,6 +41,7 @@ import com.linbit.linstor.layer.drbd.drbdstate.DrbdEventPublisher;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdEventService;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdStateModule;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.logging.LoggingModule;
 import com.linbit.linstor.logging.StdErrorReporter;
 import com.linbit.linstor.modularcrypto.ModularCryptoProvider;
@@ -337,6 +338,7 @@ public final class Satellite
         Path sentryFilePath = Paths.get(cfg.getConfigDir(), "sentry.properties");
         System.setProperty("sentry.properties.file", sentryFilePath.toString());
 
+        LogIdContext.enableReactorPropagation();
         MDC.put(ErrorReporter.LOGID, "ff" + ErrorReporter.getNewLogId().substring(2));
         StdErrorReporter errorLog = new StdErrorReporter(
             LinStor.SATELLITE_MODULE,

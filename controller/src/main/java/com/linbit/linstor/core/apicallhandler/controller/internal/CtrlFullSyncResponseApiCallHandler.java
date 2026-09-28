@@ -41,7 +41,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.locks.ReadWriteLock;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Singleton
@@ -243,8 +242,7 @@ public class CtrlFullSyncResponseApiCallHandler
                 nodesMapLock.writeLock(),
                 rscDfnMapLock.readLock()
             ),
-            () -> fullSyncFailedInScope(satellitePeerRef, connectionStatusRef),
-            MDC.getCopyOfContextMap()
+            () -> fullSyncFailedInScope(satellitePeerRef, connectionStatusRef)
         );
     }
 
@@ -273,8 +271,7 @@ public class CtrlFullSyncResponseApiCallHandler
                 nodesMapLock.writeLock(),
                 rscDfnMapLock.readLock()
             ),
-            () -> fullSyncOutdatedInScope(satellitePeerRef, refusedFullSyncIdRef),
-            MDC.getCopyOfContextMap()
+            () -> fullSyncOutdatedInScope(satellitePeerRef, refusedFullSyncIdRef)
         );
     }
 

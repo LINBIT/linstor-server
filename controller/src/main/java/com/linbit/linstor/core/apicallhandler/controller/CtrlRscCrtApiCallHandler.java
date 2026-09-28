@@ -44,7 +44,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 
 @Singleton
@@ -142,7 +141,6 @@ public class CtrlRscCrtApiCallHandler
                 .map(rscWithPayload -> rscWithPayload.getRscApi().getNodeName())
                 .map(LinstorParsingUtils::asNodeName)
                 .collect(Collectors.toSet());
-            var logContextMap = MDC.getCopyOfContextMap();
             response = freeCapacityFetcher.fetchThinFreeCapacities(nodeNames)
                 .flatMapMany(thinFreeCapacities ->
                     scopeRunner
@@ -161,8 +159,7 @@ public class CtrlRscCrtApiCallHandler
                             snapNames,
                             copySnapsForEvac,
                             allowDualActiveSharedRef
-                        ),
-                        logContextMap
+                        )
                     )
                     .transform(responses -> responseConverter.reportingExceptions(context, responses)));
         }

@@ -22,7 +22,6 @@ import com.linbit.linstor.core.apis.SnapshotDefinitionListItemApi;
 import com.linbit.linstor.core.apis.StorPoolApi;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.logging.ErrorReportSortBy;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.DefaultValue;
@@ -50,7 +49,6 @@ import java.util.stream.Stream;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -110,7 +108,6 @@ public class View
 
         RequestHelper.safeAsyncResponse(asyncResponse, () ->
         {
-            MDC.put(ErrorReporter.LOGID, ErrorReporter.getNewLogId());
             Flux<ResourceList> flux = ctrlVlmListApiCallHandler.listVlms(
                 nodesFilter, storagePoolsFilter, resourcesFilter, propFilters);
 
@@ -179,7 +176,6 @@ public class View
 
         RequestHelper.safeAsyncResponse(asyncResponse, () ->
         {
-            MDC.put(ErrorReporter.LOGID, ErrorReporter.getNewLogId());
             Flux<List<StorPoolApi>> flux = ctrlStorPoolListApiCallHandler
                 .listStorPools(nodesFilter, storagePoolsFilter, propFilters, fromCache);
 
@@ -363,54 +359,51 @@ public class View
 
             final int pageLimit = limit;
             final long pageOffset = offset;
-            try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-            {
-                Mono<Response> answer = ctrlErrorListApiCallHandler.listErrorReportsPage(
-                        nodesFilter,
-                        withContent,
-                        optSince,
-                        optTo,
-                        moduleFilter,
-                        pageLimit,
-                        pageOffset,
-                        sortBy,
-                        sortAsc)
-                    .flatMap(pageResult ->
+            Mono<Response> answer = ctrlErrorListApiCallHandler.listErrorReportsPage(
+                    nodesFilter,
+                    withContent,
+                    optSince,
+                    optTo,
+                    moduleFilter,
+                    pageLimit,
+                    pageOffset,
+                    sortBy,
+                    sortAsc)
+                .flatMap(pageResult ->
+                {
+                    JsonGenTypes.ErrorReportPage jsonPage = new JsonGenTypes.ErrorReportPage();
+                    jsonPage.total = pageResult.getTotalCount();
+                    jsonPage.limit = pageLimit;
+                    jsonPage.offset = pageOffset;
+                    jsonPage.sort_by = sortBy.getApiValue();
+                    jsonPage.sort_order = sortAsc ? "asc" : "desc";
+                    jsonPage.items = pageResult.getErrorReports().stream()
+                        .map(Json::errorReportToJson)
+                        .collect(Collectors.toList());
+
+                    Response resp;
+                    try
                     {
-                        JsonGenTypes.ErrorReportPage jsonPage = new JsonGenTypes.ErrorReportPage();
-                        jsonPage.total = pageResult.getTotalCount();
-                        jsonPage.limit = pageLimit;
-                        jsonPage.offset = pageOffset;
-                        jsonPage.sort_by = sortBy.getApiValue();
-                        jsonPage.sort_order = sortAsc ? "asc" : "desc";
-                        jsonPage.items = pageResult.getErrorReports().stream()
-                            .map(Json::errorReportToJson)
-                            .collect(Collectors.toList());
+                        resp = Response.status(Response.Status.OK)
+                            .entity(objectMapper.writeValueAsString(jsonPage))
+                            .type(MediaType.APPLICATION_JSON_TYPE)
+                            .build();
+                    }
+                    catch (JsonProcessingException exc)
+                    {
+                        exc.printStackTrace();
+                        resp = Response.status(Response.Status.INTERNAL_SERVER_ERROR).build();
+                    }
+                    return Mono.just(resp);
+                })
+                .next();
 
-                        Response resp;
-                        try
-                        {
-                            resp = Response.status(Response.Status.OK)
-                                .entity(objectMapper.writeValueAsString(jsonPage))
-                                .type(MediaType.APPLICATION_JSON_TYPE)
-                                .build();
-                        }
-                        catch (JsonProcessingException exc)
-                        {
-                            exc.printStackTrace();
-                            resp = Response.status(Response.Status.INTERNAL_SERVER_ERROR).build();
-                        }
-                        return Mono.just(resp);
-                    })
-                    .next();
-
-                requestHelper.doFlux(
-                    ApiConsts.API_REQ_ERROR_REPORTS,
-                    request,
-                    asyncResponse,
-                    answer
-                );
-            }
+            requestHelper.doFlux(
+                ApiConsts.API_REQ_ERROR_REPORTS,
+                request,
+                asyncResponse,
+                answer
+            );
         }
     }
 

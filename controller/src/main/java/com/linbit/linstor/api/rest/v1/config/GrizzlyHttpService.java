@@ -144,6 +144,7 @@ public class GrizzlyHttpService implements SystemService
         restResourceConfig = new GuiceResourceConfig(injector).packages("com.linbit.linstor.api.rest");
         // no JAXB implementation on the classpath; avoid the "WADL feature is disabled" warning at startup
         restResourceConfig.property(ServerProperties.WADL_FEATURE_DISABLE, true);
+        restResourceConfig.register(new LogIdFilter());
         restResourceConfig.register(new CORSFilter());
         SystemConfRepository sysConfRepo = injector.getInstance(SystemConfRepository.class);
         AuthTokenRepository authTokenRepository = injector.getInstance(AuthTokenRepository.class);

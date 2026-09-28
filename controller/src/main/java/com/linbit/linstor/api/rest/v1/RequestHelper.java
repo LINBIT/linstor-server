@@ -153,6 +153,7 @@ public class RequestHelper
     {
         if (MDC.get(ErrorReporter.LOGID) == null)
         {
+            // usually set by LogIdFilter
             MDC.put(ErrorReporter.LOGID, ErrorReporter.getNewLogId());
         }
         final String userAgent = request.getHeader("User-Agent");
@@ -274,7 +275,6 @@ public class RequestHelper
                 (ignored) -> monoResponse,
                 Histogram.Timer::close
             )
-            .contextWrite(context)
             .onErrorResume(
                 ApiRcException.class,
                 apiExc -> Mono.just(
@@ -301,6 +301,7 @@ public class RequestHelper
                     }
                     return Mono.just(ApiCallRcRestUtils.toResponse(apiCallRc, Response.Status.INTERNAL_SERVER_ERROR));
                 })
+            .contextWrite(context)
             .subscribe(
                 asyncResponse::resume,
                 exc ->

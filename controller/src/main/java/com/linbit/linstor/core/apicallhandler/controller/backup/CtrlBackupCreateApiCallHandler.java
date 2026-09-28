@@ -43,6 +43,7 @@ import com.linbit.linstor.core.objects.remotes.S3Remote;
 import com.linbit.linstor.core.repository.SystemConfRepositoryImpl;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.InvalidValueException;
@@ -640,12 +641,12 @@ public class CtrlBackupCreateApiCallHandler
             Flux<ApiCallRc> flux = deleteNodeQueueAndReQueueSnapsIfNeeded(peer.getNode());
             Thread thread = new Thread(() ->
                 flux.contextWrite(
-                    Context.of(
+                    LogIdContext.putCurrentIfAbsent(Context.of(
                         Peer.class,
                         peer,
                         ApiModule.API_CALL_NAME,
                         "delete node queue"
-                    )
+                    ))
                 ).subscribe(ignoredResults -> { }, errorReporter::reportError)
             );
             thread.start();

@@ -11,6 +11,7 @@ import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.tasks.TaskScheduleService.Task;
@@ -159,11 +160,11 @@ public class RetryResourcesTask implements Task
                         .onErrorResume(ApiRcException.class, ignore -> Flux.empty())
                         .onErrorResume(PeerNotConnectedException.class, ignore -> Flux.empty())
                         .contextWrite(
-                            Context.of(
+                            LogIdContext.putCurrentIfAbsent(Context.of(
                                 ApiModule.API_CALL_NAME,
                                 RSC_RETRY_API_NAME,
                                 Peer.class, peer
-                            )
+                            ))
                         )
                         .subscribe();
                 }

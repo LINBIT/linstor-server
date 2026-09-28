@@ -4,7 +4,6 @@ import com.linbit.linstor.api.ApiCallRcImpl;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.rest.v1.utils.ApiCallRcRestUtils;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSosReportApiCallHandler;
-import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.utils.TimeUtils;
 
 import jakarta.inject.Inject;
@@ -33,7 +32,6 @@ import java.util.Set;
 
 import com.google.common.io.ByteStreams;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Mono;
 
 @Path("v1/sos-report")
@@ -67,64 +65,61 @@ public class SosReport
         @Suspended final AsyncResponse asyncResponse
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        Set<String> filterNodes = new HashSet<>();
+        if (nodeNames != null)
         {
-            Set<String> filterNodes = new HashSet<>();
-            if (nodeNames != null)
-            {
-                filterNodes.addAll(nodeNames);
-            }
-            Set<String> filterRscs = new HashSet<>();
-            if (rscNames != null)
-            {
-                filterRscs.addAll(rscNames);
-            }
-            Set<String> filterExclude = new HashSet<>();
-            if (excludeNodes != null)
-            {
-                filterExclude.addAll(excludeNodes);
-            }
-            final LocalDateTime sinceDate = since != null ?
-                TimeUtils.millisToDate(since) :
-                LocalDateTime.now(ZoneId.systemDefault()).minus(DEFAULT_DAYS, ChronoUnit.DAYS);
-
-            Mono<Response> flux = ctrlSosReportApiCallHandler
-                .getSosReport(filterNodes, filterRscs, filterExclude, sinceDate, includeCtrl, request.getQueryString())
-                .flatMap(sosReport ->
-                {
-                    Response resp;
-                    resp = Response
-                        .ok((StreamingOutput) output ->
-                        {
-                            try
-                            {
-                                java.nio.file.Path path = Paths.get(sosReport);
-                                FileInputStream input = new FileInputStream(path.toFile());
-                                ByteStreams.copy(input, output);
-                                output.flush();
-                                input.close();
-                            }
-                            catch (Exception exc)
-                            {
-                                throw new WebApplicationException("File Not Found !!", exc);
-                            }
-                        }, MediaType.APPLICATION_OCTET_STREAM)
-                        .header(
-                            "content-disposition",
-                            "attachment; filename = " + Paths.get(sosReport).getFileName().toString()
-                        )
-                        .build();
-                    return Mono.just(resp);
-                })
-                .next();
-
-            requestHelper.doFlux(
-                ApiConsts.API_REQ_SOS_REPORT,
-                request,
-                asyncResponse,
-                flux
-            );
+            filterNodes.addAll(nodeNames);
         }
+        Set<String> filterRscs = new HashSet<>();
+        if (rscNames != null)
+        {
+            filterRscs.addAll(rscNames);
+        }
+        Set<String> filterExclude = new HashSet<>();
+        if (excludeNodes != null)
+        {
+            filterExclude.addAll(excludeNodes);
+        }
+        final LocalDateTime sinceDate = since != null ?
+            TimeUtils.millisToDate(since) :
+            LocalDateTime.now(ZoneId.systemDefault()).minus(DEFAULT_DAYS, ChronoUnit.DAYS);
+
+        Mono<Response> flux = ctrlSosReportApiCallHandler
+            .getSosReport(filterNodes, filterRscs, filterExclude, sinceDate, includeCtrl, request.getQueryString())
+            .flatMap(sosReport ->
+            {
+                Response resp;
+                resp = Response
+                    .ok((StreamingOutput) output ->
+                    {
+                        try
+                        {
+                            java.nio.file.Path path = Paths.get(sosReport);
+                            FileInputStream input = new FileInputStream(path.toFile());
+                            ByteStreams.copy(input, output);
+                            output.flush();
+                            input.close();
+                        }
+                        catch (Exception exc)
+                        {
+                            throw new WebApplicationException("File Not Found !!", exc);
+                        }
+                    }, MediaType.APPLICATION_OCTET_STREAM)
+                    .header(
+                        "content-disposition",
+                        "attachment; filename = " + Paths.get(sosReport).getFileName().toString()
+                    )
+                    .build();
+                return Mono.just(resp);
+            })
+            .next();
+
+        requestHelper.doFlux(
+            ApiConsts.API_REQ_SOS_REPORT,
+            request,
+            asyncResponse,
+            flux
+        );
     }
 
     @GET
@@ -139,46 +134,43 @@ public class SosReport
         @Suspended final AsyncResponse asyncResponse
     )
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        Set<String> filterNodes = new HashSet<>();
+        if (nodeNames != null)
         {
-            Set<String> filterNodes = new HashSet<>();
-            if (nodeNames != null)
-            {
-                filterNodes.addAll(nodeNames);
-            }
-            Set<String> filterRscs = new HashSet<>();
-            if (rscNames != null)
-            {
-                filterRscs.addAll(rscNames);
-            }
-            Set<String> filterExclude = new HashSet<>();
-            if (excludeNodes != null)
-            {
-                filterExclude.addAll(excludeNodes);
-            }
-            final LocalDateTime sinceDate = since != null ?
-                TimeUtils.millisToDate(since) :
-                LocalDateTime.now(ZoneOffset.UTC).minus(DEFAULT_DAYS, ChronoUnit.DAYS);
-
-            Mono<Response> flux = ctrlSosReportApiCallHandler
-                .getSosReport(filterNodes, filterRscs, filterExclude, sinceDate, includeCtrl, request.getQueryString())
-                .flatMap(sosReport ->
-                {
-                    ApiCallRcImpl apiCallRc = ApiCallRcImpl.singletonApiCallRc(
-                        ApiCallRcImpl.entryBuilder(
-                            ApiConsts.CREATED | ApiConsts.MASK_SUCCESS,
-                            "SOS Report created on Controller: " + sosReport
-                        ).putObjRef("path", sosReport).build());
-                    return Mono.just(ApiCallRcRestUtils.toResponse(apiCallRc, Response.Status.CREATED));
-                })
-                .next();
-
-            requestHelper.doFlux(
-                ApiConsts.API_REQ_SOS_REPORT,
-                request,
-                asyncResponse,
-                flux
-            );
+            filterNodes.addAll(nodeNames);
         }
+        Set<String> filterRscs = new HashSet<>();
+        if (rscNames != null)
+        {
+            filterRscs.addAll(rscNames);
+        }
+        Set<String> filterExclude = new HashSet<>();
+        if (excludeNodes != null)
+        {
+            filterExclude.addAll(excludeNodes);
+        }
+        final LocalDateTime sinceDate = since != null ?
+            TimeUtils.millisToDate(since) :
+            LocalDateTime.now(ZoneOffset.UTC).minus(DEFAULT_DAYS, ChronoUnit.DAYS);
+
+        Mono<Response> flux = ctrlSosReportApiCallHandler
+            .getSosReport(filterNodes, filterRscs, filterExclude, sinceDate, includeCtrl, request.getQueryString())
+            .flatMap(sosReport ->
+            {
+                ApiCallRcImpl apiCallRc = ApiCallRcImpl.singletonApiCallRc(
+                    ApiCallRcImpl.entryBuilder(
+                        ApiConsts.CREATED | ApiConsts.MASK_SUCCESS,
+                        "SOS Report created on Controller: " + sosReport
+                    ).putObjRef("path", sosReport).build());
+                return Mono.just(ApiCallRcRestUtils.toResponse(apiCallRc, Response.Status.CREATED));
+            })
+            .next();
+
+        requestHelper.doFlux(
+            ApiConsts.API_REQ_SOS_REPORT,
+            request,
+            asyncResponse,
+            flux
+        );
     }
 }

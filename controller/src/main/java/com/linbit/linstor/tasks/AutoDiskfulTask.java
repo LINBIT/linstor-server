@@ -29,6 +29,7 @@ import com.linbit.linstor.event.ObjectIdentifier;
 import com.linbit.linstor.event.common.ResourceState;
 import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.propscon.InvalidKeyException;
@@ -53,7 +54,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
@@ -367,12 +367,12 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                     )
                         .concatWith(removeExcessFlux(rsc))
                         .contextWrite(
-                            Context.of(
+                            LogIdContext.putCurrentIfAbsent(Context.of(
                                 ApiModule.API_CALL_NAME,
                                 "Auto diskful task for " + CtrlRscApiCallHandler.getRscDescription(rsc),
                                 Peer.class,
                                 rsc.getNode().getPeer()
-                            )
+                            ))
                         )
                         .subscribe();
                 }
@@ -383,7 +383,6 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
 
     private Mono<ApiCallRc> removeExcessFlux(Resource rsc)
     {
-        var logContextMap = MDC.getCopyOfContextMap();
         return Mono.fromRunnable(
             () -> backgroundRunner.runInBackground(
                 "Remove excess rsc",
@@ -397,8 +396,7 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                         scopeRunner.fluxInTransactionalScope(
                             "Delete excess after auto-diskful of " + CtrlRscApiCallHandler.getRscDescription(rsc),
                             lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.RSC_DFN_MAP),
-                            () -> removeExcessFluxInTransaction(rsc),
-                            logContextMap
+                            () -> removeExcessFluxInTransaction(rsc)
                         )
                     )
                     .onErrorResume(PeerNotConnectedException.class, ignored -> Flux.empty())
@@ -429,12 +427,12 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                 excessRsc.getResourceDefinition().getName().displayValue,
                 true
             ).contextWrite(
-                Context.of(
+                LogIdContext.putCurrentIfAbsent(Context.of(
                     ApiModule.API_CALL_NAME,
                     "Deleting excess " + CtrlRscApiCallHandler.getRscDescription(excessRsc),
                     Peer.class,
                     excessRsc.getNode().getPeer()
-                )
+                ))
             );
         }
         return retFlux;

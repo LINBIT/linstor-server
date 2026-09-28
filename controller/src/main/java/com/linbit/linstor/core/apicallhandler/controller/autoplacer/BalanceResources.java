@@ -21,6 +21,7 @@ import com.linbit.linstor.event.ObjectIdentifier;
 import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.layer.drbd.drbdstate.ReplState;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.netcom.PeerTask;
@@ -223,12 +224,12 @@ public class BalanceResources
             rsc.getNode().getName().displayValue,
             rsc.getResourceDefinition().getName().displayValue
         ).contextWrite(
-            Context.of(
+            LogIdContext.putCurrentIfAbsent(Context.of(
                 ApiModule.API_CALL_NAME,
                 "Deleting excess " + CtrlRscApiCallHandler.getRscDescription(rsc),
                 Peer.class,
                 rsc.getNode().getPeer()
-            )
+            ))
         );
     }
 
@@ -568,11 +569,11 @@ public class BalanceResources
 
         flux
             .contextWrite(
-                Context.of(
+                LogIdContext.putCurrentIfAbsent(Context.of(
                     ApiModule.API_CALL_NAME,
                     "Balance resources Adjust and delete",
                     Peer.class,
-                    new PeerTask("BalanceResourceTask"))
+                    new PeerTask("BalanceResourceTask")))
             )
             .timeout(Duration.ofSeconds(timeoutSecs))
             .doOnTerminate(() -> isRunning.set(false))

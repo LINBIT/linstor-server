@@ -9,6 +9,7 @@ import com.linbit.linstor.api.prop.Property;
 import com.linbit.linstor.core.cfg.StltConfig;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.prometheus.LinstorServerMetrics;
 import com.linbit.linstor.satellitestate.SatelliteState;
 import com.linbit.linstor.utils.externaltools.ExtToolsManager;
@@ -43,7 +44,6 @@ import java.util.function.Function;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.prometheus.client.Histogram;
 import org.reactivestreams.Publisher;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
 import reactor.core.publisher.Sinks;
@@ -469,25 +469,32 @@ public class TcpConnectorPeer implements Peer
         Flux<ByteArrayInputStream> call = Flux
             .<ByteArrayInputStream>create(fluxSink ->
                 {
-                    MDC.setContextMap(MDC.getCopyOfContextMap());
-                    long apiCallId = nextApiCallId.getAndIncrement();
-                    byte[] messageBytes = commonSerializer.apiCallBuilder(apiCallName, apiCallId).bytes(data).build();
-
-                    fluxSink.onDispose(() -> openRpcs.remove(apiCallId));
-
-                    openRpcs.put(apiCallId, fluxSink);
-
-                    if ((authenticationRequired && !authenticated) || (fullSyncAppliedRequired && !fullSyncApplied))
+                    // the log id is also sent to the peer as part of the message header
+                    @Nullable String ctxLogId = LogIdContext.fromContext(fluxSink.contextView());
+                    try (var ignore = LogIdContext.open(ctxLogId == null ? LogIdContext.current() : ctxLogId))
                     {
-                        fluxSink.error(new PeerNotConnectedException());
-                    }
-                    else
-                    {
-                        errorReporter.logTrace("Peer %s, API call %d '%s' send", this, apiCallId, apiCallName);
-                        boolean isConnected = sendMessage(messageBytes);
-                        if (!isConnected)
+                        long apiCallId = nextApiCallId.getAndIncrement();
+                        byte[] messageBytes = commonSerializer.apiCallBuilder(apiCallName, apiCallId)
+                            .bytes(data)
+                            .build();
+
+                        fluxSink.onDispose(() -> openRpcs.remove(apiCallId));
+
+                        openRpcs.put(apiCallId, fluxSink);
+
+                        if ((authenticationRequired && !authenticated) ||
+                            (fullSyncAppliedRequired && !fullSyncApplied))
                         {
                             fluxSink.error(new PeerNotConnectedException());
+                        }
+                        else
+                        {
+                            errorReporter.logTrace("Peer %s, API call %d '%s' send", this, apiCallId, apiCallName);
+                            boolean isConnected = sendMessage(messageBytes);
+                            if (!isConnected)
+                            {
+                                fluxSink.error(new PeerNotConnectedException());
+                            }
                         }
                     }
                 }

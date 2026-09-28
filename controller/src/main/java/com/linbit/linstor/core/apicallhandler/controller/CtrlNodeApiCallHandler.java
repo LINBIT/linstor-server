@@ -128,7 +128,6 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.util.function.Tuple2;
 
@@ -1124,8 +1123,7 @@ public class CtrlNodeApiCallHandler
         return scopeRunner.fluxInTransactionlessScope(
             "set satellite config",
             lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.NODES_MAP),
-            () -> setStltConfig(nodeName, config),
-            MDC.getCopyOfContextMap()
+            () -> setStltConfig(nodeName, config)
         );
     }
 
@@ -1421,8 +1419,7 @@ public class CtrlNodeApiCallHandler
                     );
                 }
                 return declareEvicted(node);
-            },
-            MDC.getCopyOfContextMap()
+            }
         );
     }
 

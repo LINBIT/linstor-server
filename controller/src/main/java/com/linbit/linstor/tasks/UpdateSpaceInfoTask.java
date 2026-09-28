@@ -13,6 +13,7 @@ import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.repository.ResourceDefinitionRepository;
 import com.linbit.linstor.core.repository.SystemConfRepository;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.locks.LockGuard;
 import com.linbit.locks.LockGuardFactory;
 
@@ -115,8 +116,8 @@ public class UpdateSpaceInfoTask implements TaskScheduleService.Task
                         return Flux.empty();
                     }
                 ))
-            .contextWrite(Context.of(
-                ApiModule.API_CALL_NAME, "UpdateVolumeAllocations"))
+            .contextWrite(LogIdContext.putCurrentIfAbsent(Context.of(
+                ApiModule.API_CALL_NAME, "UpdateVolumeAllocations")))
             .subscribe();
 
         ctrlStorPoolListApiCallHandler.listStorPools(
@@ -125,8 +126,8 @@ public class UpdateSpaceInfoTask implements TaskScheduleService.Task
             Collections.emptyList(),
             false
         )
-            .contextWrite(Context.of(
-                ApiModule.API_CALL_NAME, "UpdateFreeSpaceInfo"))
+            .contextWrite(LogIdContext.putCurrentIfAbsent(Context.of(
+                ApiModule.API_CALL_NAME, "UpdateFreeSpaceInfo")))
             .subscribe();
 
         long nextUpdate = Long.parseLong(DEFAULT_UPDATE_SLEEP);

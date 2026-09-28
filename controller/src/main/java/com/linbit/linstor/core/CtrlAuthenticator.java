@@ -11,6 +11,7 @@ import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.repository.SystemConfRepository;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerClosingConnectionException;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
@@ -67,10 +68,10 @@ public class CtrlAuthenticator
     {
         completeAuthentication(peer.getNode())
             .contextWrite(
-                Context.of(
+                LogIdContext.putCurrentIfAbsent(Context.of(
                     ApiModule.API_CALL_NAME, InternalApiConsts.API_AUTH,
                     Peer.class, peer
-                )
+                ))
             )
             .subscribe();
     }

@@ -35,7 +35,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.util.function.Tuple2;
 
@@ -97,8 +96,7 @@ public class CtrlStorPoolListApiCallHandler
                     freeCapacityAnswers -> scopeRunner.fluxInTransactionlessScope(
                         "Assemble storage pool list",
                         lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.STOR_POOL_DFN_MAP),
-                        () -> Flux.just(assembleList(nodesFilter, storPoolsFilter, propFilters, freeCapacityAnswers)),
-                        MDC.getCopyOfContextMap()
+                        () -> Flux.just(assembleList(nodesFilter, storPoolsFilter, propFilters, freeCapacityAnswers))
                     )
                 );
         }

@@ -8,7 +8,6 @@ import com.linbit.linstor.api.rest.v1.serializer.JsonGenTypes;
 import com.linbit.linstor.api.rest.v1.utils.ApiCallRcRestUtils;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlErrorListApiCallHandler;
 import com.linbit.linstor.logging.ErrorReport;
-import com.linbit.linstor.logging.ErrorReporter;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -38,7 +37,6 @@ import java.util.stream.Stream;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.glassfish.grizzly.http.server.Request;
-import org.slf4j.MDC;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -114,51 +112,48 @@ public class ErrorReports
         {
             filterIds.add(reportId);
         }
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
-        {
-            Mono<Response> flux = ctrlErrorListApiCallHandler.listErrorReports(
-                    filterNodes,
-                    withContent,
-                    optSince,
-                    optTo,
-                    filterIds,
-                    limit,
-                    offset)
-                .flatMap(errorReportResult ->
+        Mono<Response> flux = ctrlErrorListApiCallHandler.listErrorReports(
+                filterNodes,
+                withContent,
+                optSince,
+                optTo,
+                filterIds,
+                limit,
+                offset)
+            .flatMap(errorReportResult ->
+            {
+                Stream<ErrorReport> finalStream = errorReportResult.getErrorReports().stream();
+                if (limit > 0)
                 {
-                    Stream<ErrorReport> finalStream = errorReportResult.getErrorReports().stream();
-                    if (limit > 0)
-                    {
-                        finalStream = finalStream.limit(limit);
-                    }
-                    List<JsonGenTypes.ErrorReport> jsonReports = finalStream
-                        .map(Json::errorReportToJson)
-                        .collect(Collectors.toList());
+                    finalStream = finalStream.limit(limit);
+                }
+                List<JsonGenTypes.ErrorReport> jsonReports = finalStream
+                    .map(Json::errorReportToJson)
+                    .collect(Collectors.toList());
 
-                    Response resp;
-                    try
-                    {
-                        resp = Response.status(Response.Status.OK)
-                            .entity(objectMapper.writeValueAsString(jsonReports))
-                            .type(MediaType.APPLICATION_JSON_TYPE)
-                            .build();
-                    }
-                    catch (JsonProcessingException exc)
-                    {
-                        exc.printStackTrace();
-                        resp = Response.status(Response.Status.INTERNAL_SERVER_ERROR).build();
-                    }
-                    return Mono.just(resp);
-                })
-                .next();
+                Response resp;
+                try
+                {
+                    resp = Response.status(Response.Status.OK)
+                        .entity(objectMapper.writeValueAsString(jsonReports))
+                        .type(MediaType.APPLICATION_JSON_TYPE)
+                        .build();
+                }
+                catch (JsonProcessingException exc)
+                {
+                    exc.printStackTrace();
+                    resp = Response.status(Response.Status.INTERNAL_SERVER_ERROR).build();
+                }
+                return Mono.just(resp);
+            })
+            .next();
 
-            requestHelper.doFlux(
-                ApiConsts.API_REQ_ERROR_REPORTS,
-                request,
-                asyncResponse,
-                flux
-            );
-        }
+        requestHelper.doFlux(
+            ApiConsts.API_REQ_ERROR_REPORTS,
+            request,
+            asyncResponse,
+            flux
+        );
     }
 
     @PATCH
@@ -168,7 +163,7 @@ public class ErrorReports
         @Suspended final AsyncResponse asyncResponse,
         String jsonData)
     {
-        try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
+        try
         {
             JsonGenTypes.ErrorReportDelete data = objectMapper.readValue(
                 jsonData, JsonGenTypes.ErrorReportDelete.class);
