@@ -73,6 +73,7 @@ public class DrbdAdm
      */
     private static final ExtToolsInfo.Version DRBD_UTILS_WITH_CREATE_MD_INITIALIZE_BITMAP =
         new ExtToolsInfo.Version(9, 36, 0);
+    private static final ExtToolsInfo.Version DRBD_UTILS_9_35_0 = new ExtToolsInfo.Version(9, 35, 0);
 
     private static final int SECONDARY_RETRY_MAX_ATTEMPTS = 7;
     private static final long SECONDARY_RETRY_INITIAL_BACKOFF_MS = 250L;
@@ -408,18 +409,48 @@ public class DrbdAdm
     }
 
     /**
-     * Calls drbdadm to create the metadata information for a volume.
-     * Uses I/O progress monitoring so large volumes don't get killed prematurely.
+     * <p>Calls {@code drbdadm [options based on given parameters] -- --force --create-md} to create the metadata
+     * information for a volume.</p>
      *
+     * <p>Uses I/O progress monitoring so large volumes don't get killed prematurely.</p>
+     *
+     * <p>The effective size is stored in the new meta data as the last agreed size of the device. LINSTOR sets it
+     * for non-initial replicas of a thin volume (see {@code DrbdLayer#createMetaData}), so that their first attach
+     * does not treat the whole device as newly grown region. Without it, DRBD 9.2.18 / 9.3.2 and later mark the
+     * whole device out of sync at the first attach unless {@code rs-discard-granularity} is configured. Older DRBD
+     * versions do the same when the volume attaches while it is already connected, for example when a volume
+     * definition is added to an existing resource or after a toggle-disk.</p>
+     *
+     * <p>If {@code --effective-size} is given, drbdadm adds {@code --diskful-peers} with the node IDs of all diskful
+     * peers from the {@code .res} file itself. drbd-utils 9.28.0 introduced both options, but drbdadm 9.28.0 to
+     * 9.34.x builds the {@code --diskful-peers} list with a wrong {@code snprintf} size and aborts with
+     * "buffer overflow detected" on distributions that compile with {@code _FORTIFY_SOURCE=3} (RHEL 10,
+     * Ubuntu 24.04). The option is therefore only used from 9.35.0 on, which contains the fix
+     * (drbd-utils commit 0d52b652).</p>
+     *
+     * @param drbdVlmData The DRBD volume for which this method should create metadata for.
+     * @param peers is used as {@code --max-peers $peers} option.
+     * @param bitmapBlockSize ignored unless DRBD utils version is >= 9.33.0. If utils is recent enough this parameter
+     *      is attached as {@code bitmap-block-size $bitmapBlockSize}.
      * @param hasDataRef the volume already holds data (e.g. a restored backup)
+     * @param effectiveSizeInKiBRef ignored unless DRBD utils version is >= 9.35.0 and the parameter is non-null and
+     *      larger than 0. If the conditions are met, the parameter is attached as
+     *      {@code --effective-size ${effectiveSizeInKiBref}k}.
      */
-    public void createMd(DrbdVlmData<Resource> drbdVlmData, int peers, int bitmapBlockSize, boolean hasDataRef)
+    public void createMd(
+        DrbdVlmData<Resource> drbdVlmData,
+        int peers,
+        int bitmapBlockSize,
+        boolean hasDataRef,
+        @Nullable Long effectiveSizeInKiBRef
+    )
         throws ExtCmdFailedException
     {
         ioAwareAdmCommand(
             drbdVlmData.getRscLayerObject(),
             drbdVlmData.getVlmNr(),
-            createMdArgs(drbdVersion.getUtilsVsn(), peers, bitmapBlockSize, hasDataRef).toArray(new String[0])
+            createMdArgs(drbdVersion.getUtilsVsn(), peers, bitmapBlockSize, hasDataRef, effectiveSizeInKiBRef)
+                .toArray(new String[0])
         );
     }
 
@@ -432,7 +463,8 @@ public class DrbdAdm
         ExtToolsInfo.Version utilsVsnRef,
         int peersRef,
         int bitmapBlockSizeRef,
-        boolean hasDataRef
+        boolean hasDataRef,
+        @Nullable Long effectiveSizeInKiBRef
     )
     {
         List<String> args = new ArrayList<>();
@@ -442,6 +474,12 @@ public class DrbdAdm
         {
             args.add("--bitmap-block-size");
             args.add(Integer.toString(bitmapBlockSizeRef));
+        }
+        if (utilsVsnRef.greaterOrEqual(DRBD_UTILS_9_35_0) &&
+            effectiveSizeInKiBRef != null && effectiveSizeInKiBRef > 0)
+        {
+            args.add("--effective-size");
+            args.add(Long.toString(effectiveSizeInKiBRef) + "k");
         }
         args.add("--");
         args.add("--force");

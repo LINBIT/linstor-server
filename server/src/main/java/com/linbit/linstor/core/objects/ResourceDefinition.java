@@ -679,28 +679,41 @@ public class ResourceDefinition extends AbsCoreObj<ResourceDefinition>
     }
 
     /**
-     * Checks if any resource in the definition is currently used (mounted).
+     * Checks if any resource in the definition that matches the given filter is currently used (mounted).
      * Returns an Optional<Resource> object containing the resources that is mounted or an empty.
      *
      * @return The first found mounted/primary resource, if none is mounted returns empty optional.
      */
-    public Optional<Resource> anyResourceInUse()
+    public Optional<Resource> anyResourceInUse(Predicate<Resource> rscFilterRef)
     {
-        return anyResource(SatelliteResourceState::isInUse);
+        return anyResourceWithState(rscFilterRef, SatelliteResourceState::isInUse);
     }
 
     /**
-     * Like {@link #anyResourceInUse()}, but also finds resources whose DRBD device is open while Secondary
+     * Like {@link #anyResourceInUse(Predicate)}, but also finds resources whose DRBD device is open while Secondary
      * (e.g. by a read-only opener), which prevent the resource from being taken down just as well.
+     *
+     * @return The first found primary or open resource, if none is mounted returns empty optional.
+     */
+    public Optional<Resource> anyResourceInUseOrOpen(Predicate<Resource> rscFilterRef)
+    {
+        return anyResourceWithState(rscFilterRef, SatelliteResourceState::isInUseOrOpen);
+    }
+
+    /**
+     * Like {@link #anyResourceInUseOrOpen(Predicate)}, but accepts all resources.
      *
      * @return The first found primary or open resource, empty optional if there is none.
      */
     public Optional<Resource> anyResourceInUseOrOpen()
     {
-        return anyResource(SatelliteResourceState::isInUseOrOpen);
+        return anyResourceWithState(ignored -> true, SatelliteResourceState::isInUseOrOpen);
     }
 
-    private Optional<Resource> anyResource(Function<SatelliteResourceState, @Nullable Boolean> stateGetter)
+    private Optional<Resource> anyResourceWithState(
+        Predicate<Resource> rscFilterRef,
+        Function<SatelliteResourceState, @Nullable Boolean> stateGetter
+    )
     {
         checkDeleted();
         Resource rscInUse = null;
@@ -708,20 +721,22 @@ public class ResourceDefinition extends AbsCoreObj<ResourceDefinition>
         while (rscInUseIterator.hasNext() && rscInUse == null)
         {
             Resource rsc = rscInUseIterator.next();
-
-            Peer nodePeer = rsc.getNode().getPeer();
-            @Nullable Boolean inUse = null;
-            try (LockGuard ignored = LockGuard.createLocked(nodePeer.getSatelliteStateLock().readLock()))
+            if (rscFilterRef.test(rsc))
             {
-                @Nullable SatelliteState satelliteState = nodePeer.getSatelliteState();
-                if (satelliteState != null)
+                Peer nodePeer = rsc.getNode().getPeer();
+                @Nullable Boolean inUse = null;
+                try (LockGuard ignored = LockGuard.createLocked(nodePeer.getSatelliteStateLock().readLock()))
                 {
-                    inUse = satelliteState.getFromResource(resourceName, stateGetter);
+                    @Nullable SatelliteState satelliteState = nodePeer.getSatelliteState();
+                    if (satelliteState != null)
+                    {
+                        inUse = satelliteState.getFromResource(resourceName, stateGetter);
+                    }
                 }
-            }
-            if (inUse != null && inUse)
-            {
-                rscInUse = rsc;
+                if (inUse != null && inUse)
+                {
+                    rscInUse = rsc;
+                }
             }
         }
         return Optional.ofNullable(rscInUse);

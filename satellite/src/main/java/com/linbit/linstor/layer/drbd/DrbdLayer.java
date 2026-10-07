@@ -105,6 +105,8 @@ public class DrbdLayer implements DeviceLayer
 
     private static final long HAS_VALID_STATE_FOR_PRIMARY_TIMEOUT = 2000;
 
+    private static final int KIB_TO_B = 1024;
+
     private final DrbdAdm drbdUtils;
     private final DrbdResourceFileUtils drbdResFileUtils;
     private final DrbdStateStore drbdState;
@@ -990,7 +992,9 @@ public class DrbdLayer implements DeviceLayer
         List<Integer> initializedVlmNrList = new ArrayList<>();
         for (DrbdVlmData<Resource> drbdVlmData : drbdRscDataRef.getVlmLayerObjects().values())
         {
-            if (hasLocalStltWonUpToDateRace(drbdVlmData))
+            // check the flag first: an initialized volume definition might not have the InitialUptoDateOn
+            // property (e.g. backup shipping removes it), and isInitialReplica throws without it
+            if (!isVlmInitialized(drbdVlmData) && isInitialReplica(drbdVlmData))
             {
                 initializedVlmNrList.add(drbdVlmData.getVlmNr().value);
             }
@@ -1763,7 +1767,7 @@ public class DrbdLayer implements DeviceLayer
         try
         {
             int bitmapBlockSizeKiB = MetaData.DRBD_DEFAULT_BM_BIT_COVER_kiB;
-            final AbsVolume absVlm = drbdVlmData.getVolume();
+            final AbsVolume<?> absVlm = drbdVlmData.getVolume();
             if (absVlm instanceof Volume vlm)
             {
                 final Props vlmProps = vlm.getProps();
@@ -1786,7 +1790,7 @@ public class DrbdLayer implements DeviceLayer
                 {
                     throw new ArithmeticException("Bitmap block size is negative or zero: " + bitmapBlockSizeKiB);
                 }
-                bitmapBlockSize = Math.multiplyExact(bitmapBlockSizeKiB, 1024);
+                bitmapBlockSize = Math.multiplyExact(bitmapBlockSizeKiB, KIB_TO_B);
             }
             catch (ArithmeticException mathExc)
             {
@@ -1803,19 +1807,35 @@ public class DrbdLayer implements DeviceLayer
                 );
             }
 
+            // only removing all resources (including diskless!) removes the DRBD_INITIALIZED flag.
+            // see "Note: " comment in CtrlRscDeleteApiHelper's deleteDataInTransaction
+            final boolean isVlmDfnInitialized = isVlmInitialized(drbdVlmData);
+            // flag first, isInitialReplica throws if the property is missing (see runPostInitializationIfNeeded)
+            final boolean isInitialReplica = !isVlmDfnInitialized && isInitialReplica(drbdVlmData);
+            final boolean skipInitSync = DrbdLayerUtils.skipInitSync(drbdVlmData);
+            // A thin replica that joins an already initialized volume definition must not claim to be UpToDate,
+            // since the existing replicas might hold data. All thin replicas that are created before the volume
+            // definition is initialized are equally empty and keep claiming to be UpToDate.
+            final boolean attachInconsistent = skipInitSync && isVlmDfnInitialized;
+            // only needed to avoid the full-sync of replicas that do not claim to be UpToDate
+            @Nullable Long effectiveSizeInKiB = attachInconsistent ? drbdVlmData.getUsableSize() : null;
+
             drbdUtils.createMd(
                 drbdVlmData,
                 drbdVlmData.getRscLayerObject().getPeerSlots(),
                 bitmapBlockSize,
-                // new metadata on existing data (a restored backup or a failed snapshot rollback): create-md marks all
-                // blocks as written then. For now only CBT needs this: with a cleared bitmap, cbt-dump --mode=zero
-                // reports the data as never written and a full backup skips it. Obsolete once we can inject the
-                // bitmap of the backup or snapshot into the new metadata.
-                drbdVlmData.getRscLayerObject().getFlags().isSet(DrbdRscFlags.FORCE_NEW_METADATA)
+                // new metadata on existing data (a restored backup or a failed snapshot rollback): create-md marks
+                // all blocks as written then. For now only CBT needs this: with a cleared bitmap,
+                // cbt-dump --mode=zero reports the data as never written and a full backup skips it. Obsolete once
+                // we can inject the bitmap of the backup or snapshot into the new metadata.
+                drbdVlmData.getRscLayerObject().getFlags().isSet(DrbdRscFlags.FORCE_NEW_METADATA),
+                effectiveSizeInKiB
             );
-            errorReporter.logInfo("DRBD meta data created for %s/%d",
+            errorReporter.logInfo(
+                "DRBD meta data created for %s/%d",
                 drbdVlmData.getRscLayerObject().getSuffixedResourceName(),
-                drbdVlmData.getVlmNr().getValue());
+                drbdVlmData.getVlmNr().getValue()
+            );
             drbdVlmData.setMetaDataIsNew(true);
 
             DrbdRscData<Resource> drbdRscData = drbdVlmData.getRscLayerObject();
@@ -1824,9 +1844,9 @@ public class DrbdLayer implements DeviceLayer
             boolean runSetGi = false;
             DrbdGiStringBuilder localNodeIdGiBuilder = new DrbdGiStringBuilder();
             DrbdGiStringBuilder otherNodeIdGiBuilder = new DrbdGiStringBuilder();
-            if (hasLocalStltWonUpToDateRace(drbdVlmData))
+            if (isInitialReplica)
             {
-                // same logic for both, thick and thin winner
+                // same logic for both, thick and thin
 
                 // random yes, but make sure to use the same random for all peerslots
                 final String randomGid = GidGenerator.generateRandomGid();
@@ -1839,19 +1859,25 @@ public class DrbdLayer implements DeviceLayer
                 otherNodeIdGiBuilder.withBitmapBaseDataUUID(day0);
                 runSetGi = true;
             }
-            else
+            else // non-initial replica
             {
-                if (DrbdLayerUtils.skipInitSync(drbdVlmData))
+                if (skipInitSync)
                 {
                     final String day0 = getCurrentGiFromVlmDfnProp(drbdVlmData);
-                    localNodeIdGiBuilder.withCurrentUUID(day0)
-                        .withUpToDate(true);
+                    localNodeIdGiBuilder.withCurrentUUID(day0);
                     otherNodeIdGiBuilder.withCurrentUUID(day0);
+                    if (!attachInconsistent)
+                    {
+                        localNodeIdGiBuilder.withUpToDate(true);
+                    }
+                    // else: we deliberately stay inconsistent (neither upToDate nor consistent flags are set).
+                    // the unnecessary full-sync is avoided using --effective-size (which is not the same as
+                    // DrbdOptions/ExactSize) and rs-discard-granularity.
                     runSetGi = true;
                 }
                 else
                 {
-                    // noop. thick loser just leaves metadata in NEW_UUID / just_created state.
+                    // noop. thick non-initial replica just leaves metadata in NEW_UUID / just_created state.
                     runSetGi = false;
                 }
             }
@@ -1879,9 +1905,11 @@ public class DrbdLayer implements DeviceLayer
                         internal
                     );
                 }
-                errorReporter.logInfo("DRBD skipping initial sync for %s/%s",
+                errorReporter.logInfo(
+                    "DRBD skipping initial sync for %s/%s",
                     drbdVlmData.getRscLayerObject().getSuffixedResourceName(),
-                    drbdVlmData.getVlmNr().getValue());
+                    drbdVlmData.getVlmNr().getValue()
+                );
             }
         }
         catch (ExtCmdFailedException exc)
@@ -1901,20 +1929,27 @@ public class DrbdLayer implements DeviceLayer
         }
     }
 
-    private boolean hasLocalStltWonUpToDateRace(DrbdVlmData<Resource> drbdVlmDataRef)
+    /**
+     * <p>Returns {@code true} iff the given {@code DrbdVlmData}'s NodeName matches the NodeName the controller
+     * picked as initial UpToDate replica, regardless if the volume definition is already initialized or not.</p>
+     */
+    public static boolean isInitialReplica(DrbdVlmData<Resource> drbdVlmDataRef)
     {
-        boolean ret = false;
-        VolumeDefinition vlmDfn = drbdVlmDataRef.getVolume().getVolumeDefinition();
-        // if DRBD_INITIALIZED is set, the race is over. It does not matter if we won back then or not.
-        if (!vlmDfn.getFlags().isSet(VolumeDefinition.Flags.DRBD_INITIALIZED))
-        {
-            DrbdRscData<Resource> drbdRscData = drbdVlmDataRef.getRscLayerObject();
-            ret = drbdRscData.getNodeName().value.equalsIgnoreCase(getNodeNameForUpTodate(vlmDfn));
-        }
-        return ret;
+        DrbdRscData<Resource> drbdRscData = drbdVlmDataRef.getRscLayerObject();
+        return drbdRscData.getNodeName().value.equalsIgnoreCase(
+            getInitialReplicaNodeName(drbdVlmDataRef.getVolume().getVolumeDefinition())
+        );
     }
 
-    private String getNodeNameForUpTodate(VolumeDefinition vlmDfn)
+    public static boolean isVlmInitialized(DrbdVlmData<Resource> drbdVlmDataRef)
+    {
+        return drbdVlmDataRef.getVolume()
+            .getVolumeDefinition()
+            .getFlags()
+            .isSet(VolumeDefinition.Flags.DRBD_INITIALIZED);
+    }
+
+    static String getInitialReplicaNodeName(VolumeDefinition vlmDfn)
     {
         @Nullable String val = vlmDfn.getProps()
             .getProp(InternalApiConsts.KEY_LINSTOR_DRBD_INITIAL_UPTODATE_ON);

@@ -66,8 +66,6 @@ import com.linbit.linstor.storage.utils.LayerUtils;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
 
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlVlmListApiCallHandler.getVlmDescriptionInline;
-
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Provider;
@@ -85,7 +83,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlVlmListApiCallHandler.getVlmDescriptionInline;
 
 @Singleton
 public class RscDrbdLayerHelper extends
@@ -569,24 +570,50 @@ public class RscDrbdLayerHelper extends
         {
             VolumeDefinition vlmDfn = vlm.getVolumeDefinition();
             Props vlmDfnProps = vlmDfn.getProps();
-            @Nullable String winner = vlmDfnProps.getProp(InternalApiConsts.KEY_LINSTOR_DRBD_INITIAL_UPTODATE_ON);
-            if (winner == null)
+            @Nullable String initialReplicaNodeNameStr = vlmDfnProps.getProp(
+                InternalApiConsts.KEY_LINSTOR_DRBD_INITIAL_UPTODATE_ON
+            );
+            if (initialReplicaNodeNameStr == null)
             {
-                Optional<Resource> primaryRsc = vlm.getAbsResource().getResourceDefinition().anyResourceInUse();
-                if (primaryRsc.isPresent())
+                ResourceDefinition rscDfn = vlm.getAbsResource().getResourceDefinition();
+                Predicate<Resource> disklessFilter = rsc -> rsc.isDrbdDiskless() || hasSkipDiskEnabled(rsc);
+                Optional<Resource> primaryDisklessRsc = rscDfn.anyResourceInUse(disklessFilter);
+                if (primaryDisklessRsc.isPresent())
                 {
-                    winner = primaryRsc.get().getNode().getName().value;
+                    final NodeName primaryNodeName = primaryDisklessRsc.get().getNode().getName();
+                    throw new ApiRcException(
+                        ApiCallRcImpl.entryBuilder(
+                            ApiConsts.FAIL_IN_USE,
+                            "Creating a new volume while a diskless resource (intentionally or not) is primary " +
+                                "is currently not supported by DRBD."
+                        )
+                            .setDetails(
+                                "The resource '" + rscDfn.getName() + "' is currently primary on node '" +
+                                    primaryNodeName + "'"
+                            )
+                            .setCorrection("Demote the resource on node '" + primaryNodeName + "' and retry")
+                            .setSkipErrorReport(true)
+                            .build()
+                    );
                 }
                 else
                 {
-                    winner = vlm.getAbsResource().getNode().getName().value;
+                    Optional<Resource> primaryDiskfulRsc = rscDfn.anyResourceInUse(disklessFilter.negate());
+                    if (primaryDiskfulRsc.isPresent())
+                    {
+                        initialReplicaNodeNameStr = primaryDiskfulRsc.get().getNode().getName().value;
+                    }
+                    else
+                    {
+                        initialReplicaNodeNameStr = vlm.getAbsResource().getNode().getName().value;
+                    }
                 }
 
                 try
                 {
                     vlmDfnProps.setProp(
                         InternalApiConsts.KEY_LINSTOR_DRBD_INITIAL_UPTODATE_ON,
-                        winner
+                        initialReplicaNodeNameStr
                     );
                 }
                 catch (InvalidKeyException | InvalidValueException exc)
@@ -597,6 +624,25 @@ public class RscDrbdLayerHelper extends
         }
 
         return drbdVlmData;
+    }
+
+    private boolean hasSkipDiskEnabled(Resource rscRef)
+    {
+        boolean ret = false;
+        Set<AbsRscLayerObject<Resource>> rscDataByLayer = LayerRscUtils.getRscDataByLayer(
+            rscRef.getLayerData(),
+            DeviceLayerKind.DRBD
+        );
+        for (AbsRscLayerObject<Resource> absRscLayerObject : rscDataByLayer)
+        {
+            if (absRscLayerObject instanceof DrbdRscData<Resource> drbdRscData &&
+                drbdRscData.isSkipDiskEnabled(stltConf))
+            {
+                ret = true;
+                break;
+            }
+        }
+        return ret;
     }
 
     private @Nullable StorPool getExternalMetaDiskStorPool(Volume vlm)

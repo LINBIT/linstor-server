@@ -276,10 +276,18 @@ public class CtrlRscDeleteApiHelper
                         .flux()
                 );
 
+                /*
+                 * Note: rscDfn.rscCount == 0 does not trigger if we have 0 diskful but > 0 diskless resources left.
+                 * that means that in such a case a newly created resource will also count as non-initial replica and
+                 * thus will stay Inconsistent. the diskless resource then has no UpToDate peer. until until there is
+                 * a good reason to change this behavior the current thought process is to keep the new diskful
+                 * replica as Inconsistent so that a "waiting" diskless does not start reading from a just created
+                 * replica. In such a case an active decision needs to be made, which can as well involve an admin
+                 * manually marking one replica as UpToDate.
+                 */
                 // maybe we should create an auto-helper from this..
                 if (rscDfn.getResourceCount() == 0)
                 {
-                    // remove primary flag
                     errorReporter.logDebug(
                         String.format("Resource definition '%s' empty, deleting primary flag.", rscName)
                     );

@@ -361,6 +361,7 @@ public class ConfFileBuilderTest
         NetInterface netInterface = Mockito.mock(NetInterface.class);
         Volume volume = Mockito.mock(Volume.class);
         StateFlags<Volume.Flags> volumeFlags = Mockito.mock(VolumeStateFlags.class);
+        StateFlags<VolumeDefinition.Flags> vlmDfnFlags = Mockito.mock(VolumeDefinitionStateFlags.class);
         VolumeDefinition volumeDefinition = Mockito.mock(VolumeDefinition.class);
         StorPool storPool = Mockito.mock(StorPool.class);
         rscConn = Mockito.mock(ResourceConnection.class);
@@ -381,6 +382,9 @@ public class ConfFileBuilderTest
 
         when(volumeDefinition.getVolumeNumber()).thenReturn(new VolumeNumber(volumeNumber));
         when(volumeDefinition.getResourceDefinition()).thenReturn(resourceDefinition);
+        // an initialized volume is rendered on every node, regardless of which node is the initial replica
+        when(vlmDfnFlags.isSet(eq(VolumeDefinition.Flags.DRBD_INITIALIZED))).thenReturn(true);
+        when(volumeDefinition.getFlags()).thenReturn(vlmDfnFlags);
 
         when(volumeFlags.isUnset(eq(Volume.Flags.DELETE)))
             .thenReturn(!volumeDeleted);
@@ -875,6 +879,10 @@ public class ConfFileBuilderTest
     }
 
     private interface VolumeStateFlags extends StateFlags<Volume.Flags>
+    {
+    }
+
+    private interface VolumeDefinitionStateFlags extends StateFlags<VolumeDefinition.Flags>
     {
     }
 
