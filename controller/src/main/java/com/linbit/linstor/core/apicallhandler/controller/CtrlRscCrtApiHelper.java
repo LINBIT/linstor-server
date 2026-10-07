@@ -38,6 +38,7 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.Flags;
 import com.linbit.linstor.core.objects.ResourceControllerFactory;
 import com.linbit.linstor.core.objects.ResourceDefinition;
+import com.linbit.linstor.core.objects.ResourceGroup;
 import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.StorPool;
@@ -62,6 +63,7 @@ import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.StorageConstants;
 import com.linbit.linstor.storage.data.RscLayerSuffixes;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdVlmData;
 import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
 import com.linbit.linstor.storage.interfaces.layers.drbd.DrbdRscObject;
@@ -80,10 +82,6 @@ import com.linbit.locks.LockGuardFactory.LockType;
 import com.linbit.utils.MathUtils;
 import com.linbit.utils.PairNonNull;
 import com.linbit.utils.StringUtils;
-
-import static com.linbit.linstor.api.ApiConsts.MASK_STOR_POOL;
-import static com.linbit.linstor.api.ApiConsts.MASK_WARN;
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.getRscDescriptionInline;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -104,6 +102,10 @@ import java.util.stream.Collectors;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import static com.linbit.linstor.api.ApiConsts.MASK_STOR_POOL;
+import static com.linbit.linstor.api.ApiConsts.MASK_WARN;
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.getRscDescriptionInline;
 
 @Singleton
 public class CtrlRscCrtApiHelper
@@ -930,6 +932,7 @@ public class CtrlRscCrtApiHelper
                         discardZerosIfAligned ? "yes" : "no",
                         ApiConsts.NAMESPC_DRBD_DISK_OPTIONS);
                 }
+                setInitialRsDiscGran(vlmRef);
             }
         }
         catch (InvalidKeyException | InvalidValueException exc)
@@ -940,6 +943,148 @@ public class CtrlRscCrtApiHelper
         {
             throw new ApiDatabaseException(sqlExc);
         }
+    }
+
+    /**
+     * <p>Sets the initial {@value CtrlRscDfnApiCallHelper#FULL_KEY_RS_DISC_GRAN} to 4k on the volume-definition of the
+     * given volume if all of the following apply:</p>
+     * <ul>
+     *  <li>{@code rs-discard-granularity} is auto-managed</li>
+     *  <li>{@code rs-discard-granularity} is effectively unset for the current volume-definition (prioProps)</li>
+     *  <li>All diskful volumes agree to skip initial sync (based on {@link DrbdLayerUtils#skipInitSync(DrbdVlmData)})
+     *  </li>
+     *  <li>The given volume-definition does not have {@link VolumeDefinition.Flags#DRBD_INITIALIZED} enabled</li>
+     *  <li>No diskful volume has reported discard-granularity so far</li>
+     *  <li>At least one diskful volume exists</li>
+     * </ul>
+     *
+     * <p>Why DRBD needs the value this early: since DRBD 9.2.18 / 9.3.2 the first attach of a "day0" volume
+     * (current UUID set, all bitmap and history UUIDs zero) treats everything above the stored effective size as
+     * newly grown region. That region is assumed to be zeroed and keeps a clean bitmap, but only if
+     * {@code discard-zeroes-if-aligned} is set and {@code rs-discard-granularity} is non-zero at attach time.
+     * Otherwise the region is marked out of sync and resynced. The satellite passes {@code --effective-size} for
+     * non-initial replicas, so normally that region is empty. The placeholder prevents the resync in the two cases
+     * where it is not: drbd-utils older than 9.28.0 cannot pass {@code --effective-size} at all, so the region is
+     * the whole device, and an effective size that comes out lower than the size DRBD ends up with leaves the
+     * remainder as new region.</p>
+     *
+     * <p>The real value for {@code rs-discard-granularity} is only known after the satellites created their backing
+     * devices and reported the discard granularity, which happens after the first device manager run. Therefore the
+     * first {@code .res} file would lack the property. A placeholder is safe because DRBD sanitizes it per node,
+     * rounding it up to the backing device's discard granularity and disabling it where the backend does not support
+     * discards at all. A too-small value therefore causes at most zero-writes of unaligned remainders during a resync
+     * and does not affect data integrity. After the first report arrives,
+     * {@link CtrlRscDfnApiCallHelper#updateDrbdProps} replaces the placeholder with the computed value or removes it
+     * if a peer reports no discard support.</p>
+     */
+    private void setInitialRsDiscGran(Volume vlmRef)
+    {
+        if (needsRsDiscGranPlaceholder(vlmRef))
+        {
+            VolumeDefinition vlmDfn = vlmRef.getVolumeDefinition();
+
+            ResourceDefinition rscDfn = vlmDfn.getResourceDefinition();
+            ResourceGroup rscGrp = rscDfn.getResourceGroup();
+            Props vlmDfnProps = vlmDfn.getProps();
+            PriorityProps prioProps = new PriorityProps(
+                vlmDfnProps,
+                rscDfn.getProps(),
+                rscGrp.getVolumeGroupProps(vlmDfn.getVolumeNumber()),
+                rscGrp.getProps(),
+                ctrlPropsHelper.getCtrlPropsForView()
+            );
+
+            // we should unify auto-prop checking (see CtrlRscDfnApiCallHelper's isAutoManagingEnabled) eventually,
+            // but making that auto-prop checking public would invite other components to use that. Their props
+            // might require a different prioProps. Therefore we duplicate (for now) the check until the
+            // property-rework MR arrives
+            @Nullable String autoRsDiscGranVal = prioProps.getProp(
+                ApiConsts.KEY_DRBD_AUTO_RS_DISCARD_GRANULARITY,
+                ApiConsts.NAMESPC_DRBD_OPTIONS
+            );
+            if (StringUtils.propTrueOrNull(autoRsDiscGranVal))
+            {
+                @Nullable String rsDiscGranVal = prioProps.getProp(
+                    CtrlRscDfnApiCallHelper.FULL_KEY_RS_DISC_GRAN
+                );
+                if (rsDiscGranVal == null)
+                {
+                    try
+                    {
+                        vlmDfnProps.setProp(
+                            CtrlRscDfnApiCallHelper.FULL_KEY_RS_DISC_GRAN,
+                            Long.toString(CtrlRscDfnApiCallHelper.DRBD_RS_DISC_GRAN_MIN)
+                        );
+                    }
+                    catch (InvalidKeyException | InvalidValueException exc)
+                    {
+                        throw new ImplementationError(exc);
+                    }
+                    catch (DatabaseException dbExc)
+                    {
+                        throw new ApiDatabaseException(dbExc);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * <p>Decides whether the volume definition of the given volume is a candidate for the rs-discard-granularity
+     * placeholder set by {@link #setInitialRsDiscGran}.</p>
+     *
+     * <p>Diskless peers are skipped because they do not take part in the day0 UUID injection. Of the remaining peers
+     * every DRBD volume must satisfy {@link DrbdLayerUtils#skipInitSync}, the same predicate the satellite uses. At
+     * least one diskful peer must exist.</p>
+     *
+     * <p>Finally no satellite may have reported a discard granularity yet. As soon as one has, the auto-managed
+     * recompute owns the property and a placeholder would only be overwritten or, after a legitimate removal,
+     * wrongly re-added.</p>
+     *
+     * @return {@code true} if the placeholder should be set
+     */
+    private boolean needsRsDiscGranPlaceholder(Volume vlmRef)
+    {
+        VolumeDefinition vlmDfn = vlmRef.getVolumeDefinition();
+        boolean ret = vlmDfn.getFlags().isUnset(VolumeDefinition.Flags.DRBD_INITIALIZED);
+        boolean atLeastOneDiskful = false;
+        Iterator<Volume> iterator = vlmDfn.iterateVolumes();
+        while (iterator.hasNext() && ret)
+        {
+            Volume vlm = iterator.next();
+            Resource rsc = vlm.getAbsResource();
+            if (rsc.getStateFlags().isUnset(Resource.Flags.DRBD_DISKLESS))
+            { // we only count diskful peers
+                atLeastOneDiskful = true;
+                Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
+                    rsc.getLayerData(),
+                    DeviceLayerKind.DRBD
+                );
+                Iterator<AbsRscLayerObject<Resource>> drbdRscDataSetIt = drbdRscDataSet.iterator();
+                while (drbdRscDataSetIt.hasNext() && ret)
+                {
+                    AbsRscLayerObject<Resource> absRscLayerObject = drbdRscDataSetIt.next();
+                    if (absRscLayerObject instanceof DrbdRscData<Resource> drbdRscData)
+                    {
+                        DrbdVlmData<Resource> drbdVlmData = drbdRscData.getVlmProviderObject(vlmDfn.getVolumeNumber());
+                        if (!DrbdLayerUtils.skipInitSync(drbdVlmData))
+                        {
+                            ret = false;
+                        }
+                    }
+                }
+            }
+        }
+        ret &= atLeastOneDiskful;
+        if (ret)
+        {
+            TreeSet<Long> discGran = CtrlRscDfnApiCallHelper.getDiscGrans(vlmDfn);
+            // only return true if all diskful peers either have not reported anything or reported UNINITIALIZED_SIZE,
+            // or in other words: no satellite reported a discard granularity yet.
+            ret = discGran.remove(VlmProviderObject.UNINITIALIZED_SIZE) &&
+                discGran.isEmpty();
+        }
+        return ret;
     }
 
     public Flux<ApiCallRc> deployResources(ResponseContext context, Set<Resource> deployedResources)

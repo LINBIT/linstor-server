@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   device is open on a Secondary, if DRBD reports it
 - Snapshot, clone: CACHE and WRITECACHE layers below the top layer are flushed directly before the storage snapshot
   instead of while I/O is suspended, so a suspended dm-cache can no longer stall the suspend of the other nodes
+- Controller: Initialize auto-managed rs-discard-granularity for new thin DRBD resources with 4096. The value is
+  adjusted after the satellites report their discard granularities
+- Controller: Rejects now adding an additional volume-definition while an existing resource is primary and diskless
+  either intentionally or unintentionally (via "DrbdOptions/SkipDisk" for example)
 
 ### Fixed
 

@@ -28,7 +28,6 @@ import com.linbit.linstor.utils.layer.LayerRscUtils;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
@@ -45,7 +44,7 @@ public class CtrlRscDfnApiCallHelper
     public static final String FULL_KEY_DISCARD_GRAN = ApiConsts.NAMESPC_DRBD_DISK_OPTIONS + "/" +
         KEY_PROP_DRBD_OPT_DISK_DISC_GRAN;
 
-    private static final int DRBD_RS_DISC_GRAN_MIN = 4 * 1024; // min 4k
+    public static final int DRBD_RS_DISC_GRAN_MIN = 4 * 1024; // min 4k
     private static final int DRBD_RS_DISC_GRAN_MAX = 1 * 1024 * 1024; // max 1M
     private static final int DRBD_DISCARD_GRAN_MAX = 128 * 1024 * 1024; // max 128M
 
@@ -157,49 +156,25 @@ public class CtrlRscDfnApiCallHelper
         throws InvalidValueException, DatabaseException
     {
         boolean propChanged = false;
-        final VolumeNumber vlmNr = vlmDfnRef.getVolumeNumber();
         final Props vlmDfnProps = vlmDfnRef.getProps();
 
-        final TreeSet<Long> discGrans = new TreeSet<>();
-        List<Resource> rscs = new ArrayList<>();
-        final Iterator<Resource> rscIt = rscDfnRef.iterateResource();
-        while (rscIt.hasNext())
+        final TreeSet<Long> discGrans = getDiscGrans(vlmDfnRef);
+        final List<Resource> rscs = rscDfnRef.streamResource().toList();
+
+        switch (chooseRsDiscardGran(discGrans, rscs))
         {
-            final Resource rsc = rscIt.next();
-            rscs.add(rsc);
-            final Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
-                rsc.getLayerData(),
-                DeviceLayerKind.DRBD
-            );
-            // technically we only support zero or one DrbdRscData, but for this calculation we do not care
-            // if there are more... maybe as a future feature?
-            for (AbsRscLayerObject<Resource> drbdRscData : drbdRscDataSet)
-            {
-                // we have a DrbdRscData here, but regarding the "rs-discard-granularity" we need to
-                // consider what the layer below DRBD reports
-                AbsRscLayerObject<Resource> childRscData = drbdRscData.getChildBySuffix(
-                    RscLayerSuffixes.SUFFIX_DATA
-                );
-                VlmProviderObject<Resource> childVlmData = childRscData.getVlmProviderObject(vlmNr);
-                discGrans.add(childVlmData.getDiscGran());
+            case ChooseDiscGranResult.Uninitialized ignored -> {
+                // noop, keep the property as it is
             }
-        }
-
-        Long chosenRsDiscGran = chooseRsDiscardGran(discGrans, rscs);
-
-        if (chosenRsDiscGran != null)
-        {
-            String newProp = Long.toString(chosenRsDiscGran);
-            String oldProp = vlmDfnProps.setProp(
-                FULL_KEY_RS_DISC_GRAN,
-                newProp
-            );
-            propChanged = !newProp.equals(oldProp);
-        }
-        else
-        {
-            String oldProp = vlmDfnProps.removeProp(FULL_KEY_RS_DISC_GRAN);
-            propChanged = oldProp != null;
+            case ChooseDiscGranResult.Disable ignored -> {
+                String oldProp = vlmDfnProps.removeProp(FULL_KEY_RS_DISC_GRAN);
+                propChanged = oldProp != null;
+            }
+            case ChooseDiscGranResult.Value(long value) -> {
+                String newProp = Long.toString(value);
+                String oldProp = vlmDfnProps.setProp(FULL_KEY_RS_DISC_GRAN, newProp);
+                propChanged = !newProp.equals(oldProp);
+            }
         }
         return propChanged;
     }
@@ -210,6 +185,7 @@ public class CtrlRscDfnApiCallHelper
         String namespcRef
     )
     {
+        // TODO after this gets reworked / made public, redirect CtrlRscCrtApiHelper's setInitialRsDiscGran accordingly.
         final @Nullable String setBy = getVlmDfnPrioProps(vlmDfnRef).getProp(keyRef, namespcRef);
         return setBy == null || setBy.equalsIgnoreCase(ApiConsts.VAL_TRUE);
     }
@@ -231,7 +207,7 @@ public class CtrlRscDfnApiCallHelper
         );
     }
 
-    private @Nullable Long chooseRsDiscardGran(
+    private ChooseDiscGranResult chooseRsDiscardGran(
         TreeSet<Long> discGransRef,
         List<Resource> rscsRef
     )
@@ -239,23 +215,23 @@ public class CtrlRscDfnApiCallHelper
         long rsDiscGranMax = getSmallestPeerMax(rscsRef, FULL_KEY_RS_DISC_GRAN, DRBD_RS_DISC_GRAN_MAX);
         discGransRef.remove(VlmProviderObject.UNINITIALIZED_SIZE);
 
-        Long selected;
-        if (discGransRef.isEmpty() || discGransRef.contains(0L))
+        final ChooseDiscGranResult ret;
+        if (discGransRef.isEmpty())
         {
-            // if either all peers reported -1 (uninitialized) or any of the peers report 0 as DISC-GRAN, do not write
-            // any value for "rs-discard-granularity" in the .res files
-            selected = null;
+            ret = ChooseDiscGranResult.UNINITIALIZED;
+        }
+        else if (discGransRef.contains(0L))
+        {
+            ret = ChooseDiscGranResult.DISABLE;
         }
         else
         {
-            selected = discGransRef.last();
-            if (selected != null)
-            {
-                selected = Math.max(DRBD_RS_DISC_GRAN_MIN, selected);
-                selected = Math.min(rsDiscGranMax, selected);
-            }
+            long selected = discGransRef.last();
+            selected = Math.max(DRBD_RS_DISC_GRAN_MIN, selected);
+            selected = Math.min(rsDiscGranMax, selected);
+            ret = new ChooseDiscGranResult.Value(selected);
         }
-        return selected;
+        return ret;
     }
 
     /**
@@ -291,38 +267,16 @@ public class CtrlRscDfnApiCallHelper
         throws InvalidValueException, DatabaseException
     {
         boolean propChanged = false;
-        final VolumeNumber vlmNr = vlmDfnRef.getVolumeNumber();
         final Props vlmDfnProps = vlmDfnRef.getProps();
 
-        final TreeSet<Long> discGrans = new TreeSet<>();
-        List<Resource> rscs = new ArrayList<>();
-        final Iterator<Resource> rscIt = vlmDfnRef.getResourceDefinition().iterateResource();
-        while (rscIt.hasNext())
-        {
-            final Resource rsc = rscIt.next();
-            rscs.add(rsc);
-            final Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
-                rsc.getLayerData(),
-                DeviceLayerKind.DRBD
-            );
-            for (AbsRscLayerObject<Resource> drbdRscData : drbdRscDataSet)
-            {
-                // We need the discard granularity of the block device immediately below DRBD,
-                // which may be LUKS / CACHE / BCACHE / NVME / WRITECACHE / STORAGE. The satellite
-                // populates getDiscGran() per layer via lsblk against each layer's device path.
-                AbsRscLayerObject<Resource> childRscData = drbdRscData.getChildBySuffix(
-                    RscLayerSuffixes.SUFFIX_DATA
-                );
-                VlmProviderObject<Resource> childVlmData = childRscData.getVlmProviderObject(vlmNr);
-                discGrans.add(childVlmData.getDiscGran());
-            }
-        }
-
-        @Nullable Long chosenDiscGran = chooseDiscardGran(
-            discGrans,
-            getDrbdBlockSize(vlmDfnRef),
-            getSmallestPeerMax(rscs, FULL_KEY_DISCARD_GRAN, DRBD_DISCARD_GRAN_MAX)
+        TreeSet<Long> discGrans = getDiscGrans(vlmDfnRef);
+        long drbdBlockSize = getDrbdBlockSize(vlmDfnRef);
+        long smallestPeerMax = getSmallestPeerMax(
+            vlmDfnRef.getResourceDefinition().streamResource().toList(),
+            FULL_KEY_DISCARD_GRAN,
+            DRBD_DISCARD_GRAN_MAX
         );
+        @Nullable Long chosenDiscGran = chooseDiscardGran(discGrans, drbdBlockSize, smallestPeerMax);
 
         if (chosenDiscGran != null)
         {
@@ -339,6 +293,33 @@ public class CtrlRscDfnApiCallHelper
             propChanged = oldProp != null;
         }
         return propChanged;
+    }
+
+    static TreeSet<Long> getDiscGrans(final VolumeDefinition vlmDfnRef)
+    {
+        final VolumeNumber vlmNr = vlmDfnRef.getVolumeNumber();
+        final TreeSet<Long> discGrans = new TreeSet<>();
+        final Iterator<Resource> rscIt = vlmDfnRef.getResourceDefinition().iterateResource();
+        while (rscIt.hasNext())
+        {
+            final Resource rsc = rscIt.next();
+            final Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
+                rsc.getLayerData(),
+                DeviceLayerKind.DRBD
+            );
+            for (AbsRscLayerObject<Resource> drbdRscData : drbdRscDataSet)
+            {
+                // We need the discard granularity of the block device immediately below DRBD,
+                // which may be LUKS / CACHE / BCACHE / NVME / WRITECACHE / STORAGE. The satellite
+                // populates getDiscGran() per layer via lsblk against each layer's device path.
+                AbsRscLayerObject<Resource> childRscData = drbdRscData.getChildBySuffix(
+                    RscLayerSuffixes.SUFFIX_DATA
+                );
+                VlmProviderObject<Resource> childVlmData = childRscData.getVlmProviderObject(vlmNr);
+                discGrans.add(childVlmData.getDiscGran());
+            }
+        }
+        return discGrans;
     }
 
     /**
@@ -406,5 +387,31 @@ public class CtrlRscDfnApiCallHelper
             }
         }
         return blockSize;
+    }
+
+    private sealed interface ChooseDiscGranResult
+        permits ChooseDiscGranResult.Uninitialized, ChooseDiscGranResult.Disable, ChooseDiscGranResult.Value
+    {
+        // singleton instances
+        Uninitialized UNINITIALIZED = new Uninitialized();
+        Disable DISABLE = new Disable();
+
+        /**
+         * No satellite has reported a discard granularity yet. An existing property (for
+         * example the placeholder set at resource creation) must be kept
+         */
+        record Uninitialized() implements ChooseDiscGranResult
+        {
+        }
+
+        /** A peer reported no discard support and the property must be removed */
+        record Disable() implements ChooseDiscGranResult
+        {
+        }
+
+        /** The discard granularity to set */
+        record Value(long value) implements ChooseDiscGranResult
+        {
+        }
     }
 }

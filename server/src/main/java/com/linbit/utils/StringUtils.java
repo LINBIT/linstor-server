@@ -136,6 +136,16 @@ public class StringUtils
     }
 
     /**
+     * Check if the given propValue is null or "true" (case-insensitive)
+     * @param propValue Linstor property string
+     * @return true if value is "true" (case-insensitive) or {@code null}
+     */
+    public static boolean propTrueOrNull(@Nullable String propValue)
+    {
+        return propValue == null || "true".equalsIgnoreCase(propValue);
+    }
+
+    /**
      * Check if the given propValue is null or "false"
      * @param propValue Linstor property string
      * @return true if value is null or "FaLsE" case-insensitive
