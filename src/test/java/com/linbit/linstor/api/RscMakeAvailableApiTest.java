@@ -66,6 +66,9 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     private static final String SHARED_RSC_NAME = "SharedRsc";
     private static final String SHARED_SP_NAME = "SharedPool";
     private static final String SHARED_SPACE_NAME = "SharedSpace";
+    private static final String SITE_SP_NAME = "SitePool";
+    private static final String SITE_A_SPACE_NAME = "SiteA";
+    private static final String SITE_B_SPACE_NAME = "SiteB";
 
     @Inject
     private Provider<CtrlRscMakeAvailableApiCallHandler> rscMakeAvailableApiCallHandlerProvider;
@@ -87,10 +90,14 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     protected Peer mockSatellite2;
 
     @Mock
+    protected Peer mockSatellite3;
+
+    @Mock
     protected ExtToolsManager mockExtToolsMgr;
 
     private final NodeName testNodeName;
     private final NodeName testNode2Name;
+    private final NodeName testNode3Name;
     private final ResourceName testRscName;
     private final StorPoolName testStorPoolName;
     private final StorPoolName testDisklessStorPoolName;
@@ -99,11 +106,13 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     private ResourceDefinition testRscDfn;
     private SatelliteState satelliteState;
     private SatelliteState satelliteState2;
+    private SatelliteState satelliteState3;
 
     public RscMakeAvailableApiTest() throws Exception
     {
         testNodeName = new NodeName("TestSatellite");
         testNode2Name = new NodeName("TestSatellite2");
+        testNode3Name = new NodeName("TestSatellite3");
         testRscName = new ResourceName("TestRsc");
         testStorPoolName = new StorPoolName("TestStorPool");
         testDisklessStorPoolName = new StorPoolName("TestDisklessPool");
@@ -120,8 +129,10 @@ public class RscMakeAvailableApiTest extends ApiTestBase
 
         satelliteState = new SatelliteState();
         satelliteState2 = new SatelliteState();
+        satelliteState3 = new SatelliteState();
         stubSatellitePeer(mockSatellite, mockExtToolsMgr, satelliteState, true);
         stubSatellitePeer(mockSatellite2, mockExtToolsMgr, satelliteState2, true);
+        stubSatellitePeer(mockSatellite3, mockExtToolsMgr, satelliteState3, true);
         stubAllExtToolsSupported(mockExtToolsMgr);
 
         testSatelliteNode = nodeFactory.create(
@@ -822,6 +833,281 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     }
 
     @Test
+    public void makeAvailableDualPrimaryAcrossSharedStorPoolsSetsConnProps() throws Exception
+    {
+        // each node holds the only active copy in its own shared storage pool (one shared space per
+        // site), so the migration between them is a regular DRBD dual-primary handoff
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, false);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        ResourceConnection rscConn = getRscConn(testSatelliteNode, node2);
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE))
+            .isEqualTo(testNodeName.displayValue);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryActivatesInactiveRscInOtherSharedStorPool() throws Exception
+    {
+        // the INACTIVE copy of the second node is the only copy in its shared storage pool: it is
+        // reactivated and prepared as a regular DRBD peer of the migration source
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, true);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertThat(node2.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        ResourceConnection rscConn = getRscConn(testSatelliteNode, node2);
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE))
+            .isEqualTo(testNodeName.displayValue);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryCreatesRscReusingInactiveSharedData() throws Exception
+    {
+        // the third node shares the storage pool of the second node, whose copy is INACTIVE: the new
+        // copy reuses that shared data, is created active and prepared as a regular DRBD peer of the
+        // migration source
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, true);
+        Node node3 = createSiteNode3(SITE_B_SPACE_NAME);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        Resource newRsc = node3.getResource(testRscName);
+        assertThat(newRsc).isNotNull();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(node2.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        ResourceConnection rscConn = getRscConn(testSatelliteNode, node3);
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE))
+            .isEqualTo(testNodeName.displayValue);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryReplacesInactiveRscNextToActiveSource() throws Exception
+    {
+        // the INACTIVE copy of the second node shares the data the migration source has active, which DRBD
+        // cannot use on two nodes at once: it is replaced by a DRBD diskless peer of the source
+        Node node2 = createSiteRscs(SITE_A_SPACE_NAME, true);
+        createStorPool(node2, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        Resource newRsc = node2.getResource(testRscName);
+        assertThat(newRsc).isNotNull();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isTrue();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(testSatelliteNode.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE))
+            .isFalse();
+        ResourceConnection rscConn = getRscConn(testSatelliteNode, node2);
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimarySharedRefusedWhileActiveNodeOffline() throws Exception
+    {
+        // the node with the active copy is offline: a DRBD diskless peer could only connect to that node, and
+        // replacing the INACTIVE copy would keep the second node from taking the shared data over later
+        Node node2 = createSiteRscs(SITE_A_SPACE_NAME, true);
+        createStorPool(node2, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        setSatelliteOnline(mockSatellite, false);
+
+        evaluateTest(
+            new MakeAvailableCall(ApiConsts.FAIL_NOT_CONNECTED)
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true)
+        );
+
+        Resource node2Rsc = node2.getResource(testRscName);
+        assertThat(node2Rsc).isNotNull();
+        assertThat(node2Rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        assertThat(node2Rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isFalse();
+        assertThat(testSatelliteNode.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE))
+            .isFalse();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryCreatesDisklessNextToOpenActiveCopy() throws Exception
+    {
+        // nothing is Primary, but the first node has its device open, so its shared data cannot be taken over:
+        // the third node becomes a DRBD diskless peer without a migration to prepare
+        createSiteRscs(SITE_B_SPACE_NAME, false);
+        Node node3 = createSiteNode3(SITE_A_SPACE_NAME);
+
+        satelliteState.setOnResource(testRscName, SatelliteResourceState::setOpen, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        Resource newRsc = node3.getResource(testRscName);
+        assertThat(newRsc).isNotNull();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isTrue();
+        assertThat(testSatelliteNode.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE))
+            .isFalse();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryCreatesDisklessNextToActiveSourceInSameSpace() throws Exception
+    {
+        // the third node shares the storage pool of the migration source, which has the shared data
+        // active: the target becomes a DRBD diskless peer of the source
+        createSiteRscs(SITE_B_SPACE_NAME, false);
+        Node node3 = createSiteNode3(SITE_A_SPACE_NAME);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertDisklessMigrationTarget(node3);
+        assertThat(testSatelliteNode.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE))
+            .isFalse();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryCreatesDisklessNextToIdleActiveCopy() throws Exception
+    {
+        // the third node shares the storage pool of the second node, which has the shared data active
+        // without using it: the target becomes a DRBD diskless peer of the source on the first node
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, false);
+        Node node3 = createSiteNode3(SITE_B_SPACE_NAME);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertDisklessMigrationTarget(node3);
+        assertThat(node2.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryNotInUseCreatesSharedRscLikePlainAttach() throws Exception
+    {
+        // nothing uses the resource, so there is no migration: the third node takes the shared data over
+        // from the first node as with a plain make-available
+        createSiteRscs(SITE_B_SPACE_NAME, false);
+        Node node3 = createSiteNode3(SITE_A_SPACE_NAME);
+
+        setInUse(satelliteState, Boolean.FALSE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode3Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        Resource newRsc = node3.getResource(testRscName);
+        assertThat(newRsc).isNotNull();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isFalse();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(testSatelliteNode.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE))
+            .isTrue();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryNotInUseActivatesInactiveRscLikePlainAttach() throws Exception
+    {
+        // nothing uses the resource, so there is no migration: the INACTIVE copy of the second node takes
+        // the shared data over from the first node as with a plain make-available
+        Node node2 = createSiteRscs(SITE_A_SPACE_NAME, true);
+
+        setInUse(satelliteState, Boolean.FALSE);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertThat(node2.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(testSatelliteNode.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE))
+            .isTrue();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryDiskfulNextToActiveSourceInSameSpaceRefused() throws Exception
+    {
+        // a diskful target could only reuse the shared data the source has active, which DRBD cannot do
+        createSiteRscs(SITE_B_SPACE_NAME, false);
+        Node node3 = createSiteNode3(SITE_A_SPACE_NAME);
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        evaluateTest(
+            new MakeAvailableCall(ApiConsts.FAIL_INVLD_LAYER_STACK)
+                .setNodeName(testNode3Name.displayValue)
+                .setDiskful(true)
+                .setAutoManageDualPrimary(true)
+        );
+
+        assertThat(node3.getResource(testRscName)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+    }
+
+    @Test
     public void makeAvailableDualPrimaryEnforcesProtocolC() throws Exception
     {
         addStorPool();
@@ -1040,6 +1326,71 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         return snapDfn;
     }
 
+    /**
+     * Creates a volume definition for the DRBD rsc-dfn {@link #testRscDfn} and a second node. Each of the
+     * two nodes gets the storage pool {@link #SITE_SP_NAME} and a diskful resource in it. The pool of the
+     * first node is in the shared space {@link #SITE_A_SPACE_NAME}, the pool of the second node in the
+     * given one, and the resource of the second node is optionally flagged INACTIVE.
+     */
+    private Node createSiteRscs(String node2SharedSpaceRef, boolean node2InactiveRef) throws Exception
+    {
+        enterScope();
+        volumeDefinitionFactory.create(testRscDfn, new VolumeNumber(0), 1000, 100 * 1024L, null);
+        commitAndCleanUp(true);
+        StorPoolName sitePoolName = new StorPoolName(SITE_SP_NAME);
+        createStorPool(
+            testSatelliteNode,
+            sitePoolName,
+            DeviceProviderKind.LVM,
+            new SharedStorPoolName(SITE_A_SPACE_NAME)
+        );
+        createRscOnNode(testNodeName, 0L, sitePoolName);
+        Node node2 = createSecondNode();
+        createStorPool(node2, sitePoolName, DeviceProviderKind.LVM, new SharedStorPoolName(node2SharedSpaceRef));
+        createRscOnNode(testNode2Name, 0L, sitePoolName);
+
+        if (node2InactiveRef)
+        {
+            enterScope();
+            node2.getResource(testRscName).getStateFlags().enableFlags(Resource.Flags.INACTIVE);
+            commitAndCleanUp(true);
+        }
+        return node2;
+    }
+
+    /**
+     * Creates a third node without a resource, with the storage pool {@link #SITE_SP_NAME} in the given
+     * shared space and a diskless storage pool.
+     */
+    private Node createSiteNode3(String sharedSpaceRef) throws Exception
+    {
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createStorPool(
+            node3,
+            new StorPoolName(SITE_SP_NAME),
+            DeviceProviderKind.LVM,
+            new SharedStorPoolName(sharedSpaceRef)
+        );
+        createStorPool(node3, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        return node3;
+    }
+
+    private void assertDisklessMigrationTarget(Node node3) throws Exception
+    {
+        Resource newRsc = node3.getResource(testRscName);
+        assertThat(newRsc).isNotNull();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isTrue();
+        assertThat(newRsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        ResourceConnection rscConn = getRscConn(testSatelliteNode, node3);
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
+            .isEqualTo("yes");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE))
+            .isEqualTo(testNodeName.displayValue);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+    }
+
     private void addStorPool() throws Exception
     {
         createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
@@ -1124,15 +1475,20 @@ public class RscMakeAvailableApiTest extends ApiTestBase
 
     private Node createSecondNode() throws Exception
     {
+        return createNode(testNode2Name, mockSatellite2);
+    }
+
+    private Node createNode(NodeName nodeName, Peer peer) throws Exception
+    {
         enterScope();
 
         Node node = nodeFactory.create(
-            testNode2Name,
+            nodeName,
             Node.Type.SATELLITE,
             null
         );
-        node.setPeer(mockSatellite2);
-        nodesMap.put(testNode2Name, node);
+        node.setPeer(peer);
+        nodesMap.put(nodeName, node);
 
         commitAndCleanUp(true);
 

@@ -112,6 +112,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node evacuate: Copying a snapshot to the new replica no longer fails while that replica is still syncing
 - DRBD: Thin non-initial replicas no longer claim UpToDate if they are created after initial creation. Later created
   resources attach as Inconsistent and resync from the initial replica
+- make-available: Live migration with `auto_manage_dual_primary` between nodes connected to different SANs no longer
+  fails
 
 ## [1.35.3] - 2026-10-21
 

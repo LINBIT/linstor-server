@@ -41,6 +41,8 @@ import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.layer.resource.RscStorageLayerHelper;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.netcom.Peer;
+import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.storage.data.RscLayerSuffixes;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
@@ -48,6 +50,7 @@ import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
+import com.linbit.locks.LockGuard;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
@@ -86,6 +89,7 @@ public class CtrlRscMakeAvailableApiCallHandler
     private final CtrlSatelliteUpdateCaller stltUpdateCaller;
     private final CtrlRscToggleDiskApiCallHandler toggleDiskHandler;
     private final SharedResourceManager sharedRscMgr;
+    private final CtrlRscDeleteApiCallHandler ctrlRscDeleteApiCallHandler;
     private final CtrlRscLayerDataFactory ctrlRscLayerDataFactory;
     private final CtrlRscActivateApiCallHandler ctrlRscActivateApiCallHandler;
     private final RemoteMap remoteMap;
@@ -107,6 +111,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         SharedResourceManager sharedRscMgrRef,
         CtrlRscLayerDataFactory ctrlRscLayerDataFactoryRef,
         CtrlRscActivateApiCallHandler ctrlRscActivateApiCallHandlerRef,
+        CtrlRscDeleteApiCallHandler ctrlRscDeleteApiCallHandlerRef,
         RemoteMap remoteMapRef,
         CtrlRscLiveMigrateHelper liveMigrateHelperRef
     )
@@ -125,6 +130,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         sharedRscMgr = sharedRscMgrRef;
         ctrlRscLayerDataFactory = ctrlRscLayerDataFactoryRef;
         ctrlRscActivateApiCallHandler = ctrlRscActivateApiCallHandlerRef;
+        ctrlRscDeleteApiCallHandler = ctrlRscDeleteApiCallHandlerRef;
         remoteMap = remoteMapRef;
         liveMigrateHelper = liveMigrateHelperRef;
     }
@@ -162,9 +168,13 @@ public class CtrlRscMakeAvailableApiCallHandler
      *
      * @param autoManageDualPrimaryRef if true, the resource is additionally prepared for a live migration
      *     from the node it is currently in use on (the migration source) to the given node: for DRBD
-     *     resources allow-two-primaries (and protocol C if needed) is set between the two nodes, for
-     *     resources in a shared storage pool the resource is activated on both nodes (for pools with
-     *     external locking the satellites switch the LV locks to shared mode for that dual-active
+     *     resources allow-two-primaries (and protocol C if needed) is set between the two nodes, even if
+     *     the target is the only active copy in its own shared storage pool. If another node has the
+     *     shared data of the target's storage pool active, which DRBD cannot use on two nodes at once, the
+     *     target takes that data over only if nothing uses it, otherwise it becomes a DRBD diskless resource,
+     *     replacing its INACTIVE copy. Without DRBD, a target reusing the shared data of another active copy
+     *     is activated on both nodes (for
+     *     pools with external locking the satellites switch the LV locks to shared mode for that dual-active
      *     window). Reverted by unmake-available on the migration-source node. If the resource is not in
      *     use on any node there is no migration to prepare and the resource is simply made available, so
      *     clients that cannot distinguish a live-migration attach from a plain attach can always set the
@@ -226,11 +236,37 @@ public class CtrlRscMakeAvailableApiCallHandler
         // the resource has to be created reusing the shared data instead of placing it anywhere
         @Nullable ResourceWithPayloadApi createRscPojo = rsc == null ?
             getSharedResourceCreationPojo(rscDfn, node) : null;
+        SharedDataHandling sharedDataHandling = getSharedDataHandling(
+            rscDfn,
+            rsc,
+            node,
+            createRscPojo,
+            layerStack,
+            nodeNameRef,
+            autoManageDualPrimaryRef,
+            diskfulRequestedRef
+        );
+        // taking the shared data over is a plain make-available, there is no migration to prepare
+        boolean autoManageDualPrimary = autoManageDualPrimaryRef &&
+            sharedDataHandling != SharedDataHandling.TAKE_OVER;
+        boolean disklessPeer = sharedDataHandling == SharedDataHandling.DISKLESS_PEER;
+        if (disklessPeer)
+        {
+            createRscPojo = null;
+        }
 
         @Nullable DualPrimaryPrep dualPrimaryPrep = null;
-        if (autoManageDualPrimaryRef)
+        if (autoManageDualPrimary)
         {
-            dualPrimaryPrep = prepareDualPrimary(rscDfn, rsc, node, createRscPojo, layerStack, nodeNameRef);
+            dualPrimaryPrep = prepareDualPrimary(
+                rscDfn,
+                rsc,
+                node,
+                createRscPojo,
+                layerStack,
+                nodeNameRef,
+                disklessPeer
+            );
         }
 
         errorReporter.logTrace(
@@ -269,7 +305,18 @@ public class CtrlRscMakeAvailableApiCallHandler
             if (isFlagSet(rsc, Resource.Flags.INACTIVE) && !isFlagSet(rsc, Resource.Flags.INACTIVE_PERMANENTLY))
             {
                 Resource activeRsc = getActiveRsc(rsc);
-                if (activeRsc == null || autoManageDualPrimaryRef)
+                if (disklessPeer)
+                {
+                    flux = replaceWithDisklessPeer(
+                        nodeNameRef,
+                        rscDfn,
+                        layerStack,
+                        drbdTcpPortsRef,
+                        copyAllSnapsRef,
+                        snapNamesToCopyRef
+                    );
+                }
+                else if (activeRsc == null || autoManageDualPrimary)
                 {
                     // with autoManageDualPrimary the currently active resource is the live-migration
                     // source and must stay active, resulting in both resources being active at once
@@ -367,7 +414,7 @@ public class CtrlRscMakeAvailableApiCallHandler
                 errorReporter.logTrace("Trying to place new shared resource");
 
                 @Nullable Resource activeRsc = getActiveRsc(createRscPojo, node, rscDfn);
-                if (activeRsc != null && autoManageDualPrimaryRef)
+                if (activeRsc != null && autoManageDualPrimary)
                 {
                     if (hasExternalLocking(activeRsc))
                     {
@@ -462,7 +509,7 @@ public class CtrlRscMakeAvailableApiCallHandler
 
     /**
      * Appends the dual-primary property handling to the given flux: setting the DRBD net options for
-     * the migration, or just an info that there is nothing to prepare. Noop for the shared storage pool
+     * the migration, or just an info that there is nothing to prepare. Noop for the shared dual-active
      * case (the dual-active handling is part of the regular create/activate paths) and if
      * autoManageDualPrimary was not requested at all (null prep).
      */
@@ -504,6 +551,9 @@ public class CtrlRscMakeAvailableApiCallHandler
 
     /**
      * Validations and migration-source lookup for autoManageDualPrimary.
+     *
+     * @param disklessPeerRef true if the target becomes a DRBD diskless peer instead of using its shared data
+     *     (see {@link SharedDataHandling#DISKLESS_PEER})
      */
     private DualPrimaryPrep prepareDualPrimary(
         ResourceDefinition rscDfn,
@@ -511,12 +561,18 @@ public class CtrlRscMakeAvailableApiCallHandler
         Node node,
         @Nullable ResourceWithPayloadApi createRscPojo,
         List<DeviceLayerKind> layerStack,
-        String tgtNodeNameRef
+        String tgtNodeNameRef,
+        boolean disklessPeerRef
     )
     {
         DualPrimaryPrep prep;
-        boolean tgtShared = rsc != null ? liveMigrateHelper.hasSharedStorPool(rsc) : createRscPojo != null;
-        if (tgtShared)
+        boolean tgtShared = !disklessPeerRef &&
+            (rsc != null ? liveMigrateHelper.hasSharedStorPool(rsc) : createRscPojo != null);
+        // without another active copy of its shared data, the target is a regular DRBD peer of the
+        // migration source, e.g. a source on a different shared storage pool
+        boolean sharedDualActive = tgtShared && (!layerStack.contains(DeviceLayerKind.DRBD) ||
+            getActiveSharedRsc(rscDfn, rsc, node, createRscPojo) != null);
+        if (sharedDualActive)
         {
             ensureSharedDualActiveSupported(rscDfn, rsc, node, createRscPojo);
             prep = new DualPrimaryPrep(false, null);
@@ -586,6 +642,176 @@ public class CtrlRscMakeAvailableApiCallHandler
         @Nullable ResourceWithPayloadApi createRscPojo
     )
     {
+        @Nullable Resource activeSharedRsc = getActiveSharedRsc(rscDfn, rsc, node, createRscPojo);
+        if (activeSharedRsc != null &&
+            (rsc == null ||
+                (isFlagSet(rsc, Resource.Flags.INACTIVE) &&
+                    !isFlagSet(rsc, Resource.Flags.INACTIVE_PERMANENTLY))))
+        {
+            liveMigrateHelper.ensureSharedDualActiveSupported(activeSharedRsc);
+        }
+    }
+
+    /**
+     * Decides how make-available with autoManageDualPrimary treats a target whose shared data another node has
+     * active while the resource uses DRBD, which cannot use that data on two nodes at once. With DRBD the
+     * migration source is the node using the resource, and the active copy can be idle: only if there is no
+     * migration source and the active copy is neither in use nor open, the target takes the shared data over as
+     * with a plain make-available. Otherwise a target that was not requested diskful becomes a DRBD diskless
+     * peer, replacing its INACTIVE copy if it has one.
+     *
+     * @param rsc the existing target resource, or null if it has to be created
+     * @param createRscPojo the creation data of the target resource if it reuses shared data (see
+     *     {@link #getSharedResourceCreationPojo}), otherwise null
+     *
+     * @return {@link SharedDataHandling#REGULAR} if the target is not such a case or the special handling does
+     *     not apply (no autoManageDualPrimary, or a diskful target that is still in use elsewhere)
+     *
+     * @throws ApiRcException {@link ApiConsts#FAIL_EXISTS_LIVE_MIGRATE} if the migration source cannot be
+     *     determined, see {@link CtrlRscLiveMigrateHelper#findMigrationSource}, or
+     *     {@link ApiConsts#FAIL_NOT_CONNECTED} if the node with the active copy is offline and not evicted
+     */
+    private SharedDataHandling getSharedDataHandling(
+        ResourceDefinition rscDfn,
+        @Nullable Resource rsc,
+        Node node,
+        @Nullable ResourceWithPayloadApi createRscPojo,
+        List<DeviceLayerKind> layerStack,
+        String tgtNodeNameRef,
+        boolean autoManageDualPrimaryRef,
+        boolean diskfulRequestedRef
+    )
+    {
+        SharedDataHandling handling = SharedDataHandling.REGULAR;
+        boolean applies = autoManageDualPrimaryRef && layerStack.contains(DeviceLayerKind.DRBD) &&
+            (rsc == null || !isFlagSet(rsc, Resource.Flags.INACTIVE_PERMANENTLY));
+        @Nullable Resource activeSharedRsc = applies ? getActiveSharedRsc(rscDfn, rsc, node, createRscPojo) : null;
+        if (activeSharedRsc != null)
+        {
+            ensureActiveSharedNodeOnline(activeSharedRsc);
+            if (liveMigrateHelper.findMigrationSource(rscDfn, tgtNodeNameRef) == null &&
+                !isInUseOrOpen(activeSharedRsc))
+            {
+                handling = SharedDataHandling.TAKE_OVER;
+            }
+            else if (!diskfulRequestedRef)
+            {
+                handling = SharedDataHandling.DISKLESS_PEER;
+            }
+        }
+        return handling;
+    }
+
+    /**
+     * Refuses to work around an active copy in a shared storage pool while its node is offline and not evicted.
+     * The node might still use the shared data, and a DRBD diskless peer could only connect to that node.
+     * Replacing the INACTIVE copy with such a peer would also keep the target from taking the shared data over
+     * once the node is evicted or lost.
+     *
+     * @throws ApiRcException {@link ApiConsts#FAIL_NOT_CONNECTED} if the node of the active copy is offline
+     */
+    private void ensureActiveSharedNodeOnline(Resource activeSharedRsc)
+    {
+        Node activeNode = activeSharedRsc.getNode();
+        @Nullable Peer peer = activeNode.getPeer();
+        if ((peer == null || peer.getConnectionStatus() != ApiConsts.ConnectionStatus.ONLINE) &&
+            !activeNode.isEvicted())
+        {
+            String nodeName = activeNode.getName().displayValue;
+            throw new ApiRcException(
+                ApiCallRcImpl.entryBuilder(
+                    ApiConsts.FAIL_NOT_CONNECTED,
+                    "Cannot make a resource available while the node with its active copy in the shared " +
+                        "storage pool is offline"
+                )
+                    .setCause(
+                        String.format(
+                            "Node '%s' is not connected, so the controller cannot confirm whether the resource " +
+                                "is in use there. The node might still be writing to the shared data.",
+                            nodeName
+                        )
+                    )
+                    .setCorrection(
+                        String.format(
+                            "Reconnect the satellite on node '%s', or, once the node is fenced or known to be " +
+                                "down, run 'node lost' or evict the node (REST API or auto-evict) so that another " +
+                                "node can take over the shared data.",
+                            nodeName
+                        )
+                    )
+                    .setSkipErrorReport(true)
+                    .build()
+            );
+        }
+    }
+
+    /**
+     * Checks the satellite state of the given resource. A resource whose state is not known counts as in use,
+     * so that its shared data is never taken over from a node the controller cannot see.
+     *
+     * @return true if the resource is Primary or its device is open, or if its state is not known
+     */
+    private boolean isInUseOrOpen(Resource rsc)
+    {
+        @Nullable Boolean inUseOrOpen = null;
+        @Nullable Peer peer = rsc.getNode().getPeer();
+        if (peer != null)
+        {
+            try (LockGuard ignored = LockGuard.createLocked(peer.getSatelliteStateLock().readLock()))
+            {
+                inUseOrOpen = peer.getSatelliteState().getFromResource(
+                    rsc.getResourceDefinition().getName(),
+                    SatelliteResourceState::isInUseOrOpen
+                );
+            }
+        }
+        return inUseOrOpen == null || inUseOrOpen;
+    }
+
+    /**
+     * Replaces the INACTIVE resource on the given node with a DRBD diskless resource. Deleting the INACTIVE
+     * resource only removes the LINSTOR object, the shared data stays with the copy that has it active.
+     */
+    private Flux<ApiCallRc> replaceWithDisklessPeer(
+        String nodeNameRef,
+        ResourceDefinition rscDfn,
+        List<DeviceLayerKind> layerStack,
+        @Nullable List<Integer> drbdTcpPortsRef,
+        boolean copyAllSnapsRef,
+        List<String> snapNamesToCopyRef
+    )
+    {
+        return ctrlRscDeleteApiCallHandler.deleteResource(nodeNameRef, rscDfn.getName().displayValue)
+            .concatWith(
+                placeAnywhere(
+                    nodeNameRef,
+                    rscDfn,
+                    layerStack,
+                    false,
+                    drbdTcpPortsRef,
+                    copyAllSnapsRef,
+                    snapNamesToCopyRef
+                )
+            );
+    }
+
+    /**
+     * Finds an active copy of the shared data the target resource uses or will reuse.
+     *
+     * @param rsc the existing target resource, or null if it has to be created
+     * @param createRscPojo the creation data of the target resource if it reuses shared data (see
+     *     {@link #getSharedResourceCreationPojo}), otherwise null
+     *
+     * @return another active resource in the same shared storage pool as the target, or null if there is
+     *     none
+     */
+    private @Nullable Resource getActiveSharedRsc(
+        ResourceDefinition rscDfn,
+        @Nullable Resource rsc,
+        Node node,
+        @Nullable ResourceWithPayloadApi createRscPojo
+    )
+    {
         @Nullable Resource activeSharedRsc = null;
         if (rsc != null)
         {
@@ -595,13 +821,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         {
             activeSharedRsc = getActiveRsc(createRscPojo, node, rscDfn);
         }
-        if (activeSharedRsc != null &&
-            (rsc == null ||
-                (isFlagSet(rsc, Resource.Flags.INACTIVE) &&
-                    !isFlagSet(rsc, Resource.Flags.INACTIVE_PERMANENTLY))))
-        {
-            liveMigrateHelper.ensureSharedDualActiveSupported(activeSharedRsc);
-        }
+        return activeSharedRsc;
     }
 
     /**
@@ -1391,6 +1611,20 @@ public class CtrlRscMakeAvailableApiCallHandler
             ApiConsts.MASK_RSC,
             objRefs
         );
+    }
+
+    /**
+     * How make-available with autoManageDualPrimary treats a target whose shared data another node has active
+     * while the resource uses DRBD, see {@link #getSharedDataHandling}.
+     */
+    private enum SharedDataHandling
+    {
+        /** Not such a target, the regular make-available paths decide */
+        REGULAR,
+        /** Nobody uses the shared data: plain make-available, the target takes the shared data over */
+        TAKE_OVER,
+        /** The shared data is in use: the target becomes a DRBD diskless peer, replacing its INACTIVE copy */
+        DISKLESS_PEER
     }
 
     /**
