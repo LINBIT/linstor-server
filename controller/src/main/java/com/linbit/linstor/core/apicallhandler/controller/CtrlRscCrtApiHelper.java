@@ -335,10 +335,7 @@ public class CtrlRscCrtApiHelper
                 (storPool != null && storPool.getDeviceProviderKind().equals(DeviceProviderKind.DISKLESS)) ||
                 (drbdClientRef != null && drbdClientRef);
 
-            if (FlagsHelper.isFlagEnabled(adjustedFlags, Resource.Flags.INACTIVE))
-            {
-                autoFlux.add(ctrlRscActivateApiCallHandler.deactivateRsc(nodeNameStr, rscNameStr));
-            }
+            boolean inactive = FlagsHelper.isFlagEnabled(adjustedFlags, Resource.Flags.INACTIVE);
 
             if (!isDiskless)
             {
@@ -346,6 +343,8 @@ public class CtrlRscCrtApiHelper
                 disableTiebreakerFlag(rscForToggleDiskful);
 
                 // target resource is diskful
+                // the toggle deactivates in its own transaction: a separate deactivation would race with the
+                // recreated layer data
                 autoFlux.add(
                     toggleDiskHelper.get().resourceToggleDisk(
                         nodeNameStr,
@@ -354,12 +353,17 @@ public class CtrlRscCrtApiHelper
                         null,
                         layerStackStrListRef,
                         ToggleOp.INTO_DRBD_DISKFUL,
-                        diskfulByRef
+                        diskfulByRef,
+                        inactive
                     )
                 );
             }
             else
             {
+                if (inactive)
+                {
+                    autoFlux.add(ctrlRscActivateApiCallHandler.deactivateRsc(nodeNameStr, rscNameStr));
+                }
                 boolean changed = disableTiebreakerFlag(rscForToggleDiskful);
                 if (drbdClientRef != null)
                 {

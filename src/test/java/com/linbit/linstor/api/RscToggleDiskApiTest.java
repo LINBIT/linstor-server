@@ -1,16 +1,22 @@
 package com.linbit.linstor.api;
 
 import com.linbit.linstor.InternalApiConsts;
+import com.linbit.linstor.annotation.Nullable;
+import com.linbit.linstor.api.pojo.ResourceWithPayloadPojo;
+import com.linbit.linstor.api.pojo.RscPojo;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscToggleDiskApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscToggleDiskApiCallHandler.ToggleOp;
 import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
+import com.linbit.linstor.core.identifier.SharedStorPoolName;
 import com.linbit.linstor.core.identifier.StorPoolName;
 import com.linbit.linstor.core.identifier.VolumeNumber;
+import com.linbit.linstor.core.objects.FreeSpaceMgr;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
@@ -18,7 +24,10 @@ import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.layer.LayerPayload;
 import com.linbit.linstor.netcom.Peer;
+import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
+import com.linbit.linstor.stateflags.StateFlags;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.interfaces.layers.drbd.DrbdRscDfnObject.TransportType;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
@@ -27,16 +36,20 @@ import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
 import org.mockito.Mockito;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,11 +63,14 @@ public class RscToggleDiskApiTest extends ApiTestBase
     private static final String TEST_RSC_NAME = "TestRsc";
     private static final String TEST_SP_NAME = "TestStorPool";
     private static final String TEST_DISKLESS_SP_NAME = "TestDisklessPool";
+    private static final String TEST_SHARED_SPACE_NAME = "TestSharedSpace";
 
     @Inject
     private Provider<CtrlRscToggleDiskApiCallHandler> rscToggleDiskApiCallHandlerProvider;
     @Inject
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
+    @Inject
+    private CtrlRscCrtApiCallHandler rscCrtApiCallHandler;
 
     @Bind
     @Mock
@@ -78,6 +94,7 @@ public class RscToggleDiskApiTest extends ApiTestBase
     private Node testSatelliteNode;
     private Node testSatelliteNode2;
     private ResourceDefinition testRscDfn;
+    private SatelliteState satelliteState;
 
     public RscToggleDiskApiTest() throws Exception
     {
@@ -97,7 +114,8 @@ public class RscToggleDiskApiTest extends ApiTestBase
         Mockito.when(freeCapacityFetcher.fetchThinFreeCapacities(any()))
             .thenReturn(Mono.just(Collections.emptyMap()));
 
-        stubSatellitePeer(mockSatellite, mockExtToolsMgr, new SatelliteState(), true);
+        satelliteState = new SatelliteState();
+        stubSatellitePeer(mockSatellite, mockExtToolsMgr, satelliteState, true);
         stubSatellitePeer(mockSatellite2, mockExtToolsMgr, new SatelliteState(), true);
         stubAllExtToolsSupported(mockExtToolsMgr);
 
@@ -303,6 +321,118 @@ public class RscToggleDiskApiTest extends ApiTestBase
         );
     }
 
+    @Test
+    public void toggleDiskfulIntoUsedSharedStorPoolWhileInUseRejected() throws Exception
+    {
+        createDisklessRscNextToUsedSharedStorPool();
+        satelliteState.setOnResource(testRscName, SatelliteResourceState::setInUse, true);
+
+        evaluateToggleIntoUsedSharedStorPoolRejected();
+    }
+
+    @Test
+    public void toggleDiskfulIntoUsedSharedStorPoolWhileOpenRejected() throws Exception
+    {
+        createDisklessRscNextToUsedSharedStorPool();
+        // Secondary, but the device is held open, for example by a read-only opener
+        satelliteState.setOnResource(testRscName, SatelliteResourceState::setInUse, false);
+        satelliteState.setOnResource(testRscName, SatelliteResourceState::setOpen, true);
+
+        evaluateToggleIntoUsedSharedStorPoolRejected();
+    }
+
+    @Test
+    public void createInactiveOnTieBreakerIntoUsedSharedStorPool() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+
+        createDisklessRscNextToUsedSharedStorPool(
+            Resource.Flags.DRBD_DISKLESS.flagValue | Resource.Flags.TIE_BREAKER.flagValue
+        );
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+        List<Integer> inactiveLayerIds = recordInactiveRscLayerIdsPerUpdate(rsc);
+
+        // "resource create --inactive" on the tiebreaker toggles it into a copy of the shared data
+        ApiCallRc rc = createRscOnNodeViaApi(TEST_NODE_NAME, Resource.Flags.INACTIVE.flagValue, TEST_SP_NAME);
+
+        assertThat(rc.hasErrors()).as(rc.toString()).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.TIE_BREAKER)).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVATING)).isFalse();
+        assertThat(rsc.getProps().getProp(ApiConsts.KEY_STOR_POOL_NAME)).isEqualTo(TEST_SP_NAME);
+        // a deactivation sent before the toggle recreated the layer data would carry the replaced layer data ID,
+        // which the satellite reports back after the controller forgot it
+        assertThat(inactiveLayerIds).isNotEmpty().containsOnly(rsc.getLayerData().getRscLayerId());
+    }
+
+    @Test
+    public void createInactiveOnTieBreakerIntoLocalStorPool() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
+        createStorPool(testSatelliteNode2, testStorPoolName, DeviceProviderKind.LVM);
+        createStorPool(testSatelliteNode, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(TEST_NODE_2_NAME, 0L, TEST_SP_NAME);
+        createRscOnNode(
+            TEST_NODE_NAME,
+            Resource.Flags.DRBD_DISKLESS.flagValue | Resource.Flags.TIE_BREAKER.flagValue,
+            TEST_DISKLESS_SP_NAME
+        );
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+        List<Integer> inactiveLayerIds = recordInactiveRscLayerIdsPerUpdate(rsc);
+
+        // the toggle itself only deactivates for an occupied shared storage pool, --inactive must still apply
+        ApiCallRc rc = createRscOnNodeViaApi(TEST_NODE_NAME, Resource.Flags.INACTIVE.flagValue, TEST_SP_NAME);
+
+        assertThat(rc.hasErrors()).as(rc.toString()).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.TIE_BREAKER)).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        assertThat(inactiveLayerIds).isNotEmpty().containsOnly(rsc.getLayerData().getRscLayerId());
+    }
+
+    @Test
+    public void createInactiveOnTieBreakerNeverSendsActiveDisk() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM);
+        createStorPool(testSatelliteNode2, testStorPoolName, DeviceProviderKind.LVM);
+        createStorPool(testSatelliteNode, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(TEST_NODE_2_NAME, 0L, TEST_SP_NAME);
+        createRscOnNode(
+            TEST_NODE_NAME,
+            Resource.Flags.DRBD_DISKLESS.flagValue | Resource.Flags.TIE_BREAKER.flagValue,
+            TEST_DISKLESS_SP_NAME
+        );
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+        AtomicInteger activeDiskUpdates = new AtomicInteger();
+        Mockito.when(mockSatellite.apiCall(Mockito.anyString(), Mockito.any())).thenAnswer(
+            ignored ->
+            {
+                StateFlags<Resource.Flags> flags = rsc.getStateFlags();
+                boolean diskRequested = flags.isSomeSet(
+                    Resource.Flags.DISK_ADD_REQUESTED,
+                    Resource.Flags.DISK_ADDING
+                ) || flags.isUnset(Resource.Flags.DRBD_DISKLESS);
+                if (diskRequested && flags.isUnset(Resource.Flags.INACTIVE))
+                {
+                    activeDiskUpdates.incrementAndGet();
+                }
+                return Flux.empty();
+            }
+        );
+
+        ApiCallRc rc = createRscOnNodeViaApi(TEST_NODE_NAME, Resource.Flags.INACTIVE.flagValue, TEST_SP_NAME);
+
+        assertThat(rc.hasErrors()).as(rc.toString()).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        // the satellite must never get the new disk while the resource is still active
+        assertThat(activeDiskUpdates.get()).isZero();
+    }
+
     /*
      * state machine start (up to the mocked satellite)
      */
@@ -366,6 +496,17 @@ public class RscToggleDiskApiTest extends ApiTestBase
 
     private StorPool createStorPool(Node node, StorPoolName storPoolName, DeviceProviderKind kind) throws Exception
     {
+        return createStorPool(node, storPoolName, kind, null);
+    }
+
+    private StorPool createStorPool(
+        Node node,
+        StorPoolName storPoolName,
+        DeviceProviderKind kind,
+        @Nullable SharedStorPoolName sharedSpaceName
+    )
+        throws Exception
+    {
         enterScope();
 
         StorPoolDefinition storPoolDfn = storPoolDfnMap.get(storPoolName);
@@ -374,11 +515,14 @@ public class RscToggleDiskApiTest extends ApiTestBase
             storPoolDfn = storPoolDefinitionFactory.create(storPoolName);
             storPoolDfnMap.put(storPoolName, storPoolDfn);
         }
+        FreeSpaceMgr freeSpaceMgr = sharedSpaceName == null ?
+            getFreeSpaceMgr(storPoolDfn, node) :
+            freeSpaceMgrFactory.getInstance(sharedSpaceName);
         StorPool storPool = storPoolFactory.create(
             node,
             storPoolDfn,
             kind,
-            getFreeSpaceMgr(storPoolDfn, node),
+            freeSpaceMgr,
             false
         );
         storPool.getFreeSpaceTracker().setCapacityInfo(10_000_000, 10_000_000);
@@ -410,6 +554,94 @@ public class RscToggleDiskApiTest extends ApiTestBase
         );
 
         leaveScope();
+    }
+
+    private void createDisklessRscNextToUsedSharedStorPool() throws Exception
+    {
+        createDisklessRscNextToUsedSharedStorPool(Resource.Flags.DRBD_DISKLESS.flagValue);
+    }
+
+    private void createDisklessRscNextToUsedSharedStorPool(long disklessRscFlags) throws Exception
+    {
+        SharedStorPoolName sharedSpaceName = new SharedStorPoolName(TEST_SHARED_SPACE_NAME);
+        createStorPool(testSatelliteNode, testStorPoolName, DeviceProviderKind.LVM, sharedSpaceName);
+        createStorPool(testSatelliteNode2, testStorPoolName, DeviceProviderKind.LVM, sharedSpaceName);
+        createStorPool(testSatelliteNode, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(TEST_NODE_2_NAME, 0L, TEST_SP_NAME);
+        createRscOnNode(TEST_NODE_NAME, disklessRscFlags, TEST_DISKLESS_SP_NAME);
+    }
+
+    private ApiCallRc createRscOnNodeViaApi(String nodeNameStr, long flags, String storPoolNameStr)
+    {
+        ApiCallRcImpl apiCallRc = new ApiCallRcImpl();
+        rscCrtApiCallHandler.createResource(
+            Collections.singletonList(
+                new ResourceWithPayloadPojo(
+                    new RscPojo(
+                        TEST_RSC_NAME,
+                        nodeNameStr,
+                        flags,
+                        Collections.singletonMap(ApiConsts.KEY_STOR_POOL_NAME, storPoolNameStr)
+                    ),
+                    Collections.emptyList(),
+                    null,
+                    null,
+                    null,
+                    null
+                )
+            ),
+            Resource.DiskfulBy.USER,
+            false,
+            Collections.emptyList(),
+            false
+        )
+            .contextWrite(contextWrite())
+            .toStream()
+            .forEach(apiCallRc::addEntries);
+        return apiCallRc;
+    }
+
+    /**
+     * Restubs the mocked satellite of {@value #TEST_NODE_NAME} to record, at the time of each satellite update, the
+     * layer data ID of the given resource while it is inactive.
+     */
+    private List<Integer> recordInactiveRscLayerIdsPerUpdate(Resource rsc)
+    {
+        List<Integer> inactiveLayerIds = Collections.synchronizedList(new ArrayList<>());
+        Mockito.when(mockSatellite.apiCall(Mockito.anyString(), Mockito.any())).thenAnswer(
+            ignored ->
+            {
+                if (rsc.getStateFlags().isSet(Resource.Flags.INACTIVE))
+                {
+                    inactiveLayerIds.add(rsc.getLayerData().getRscLayerId());
+                }
+                return Flux.empty();
+            }
+        );
+        return inactiveLayerIds;
+    }
+
+    private void evaluateToggleIntoUsedSharedStorPoolRejected() throws Exception
+    {
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+        int nodeIdBefore = getDrbdNodeId(rsc);
+
+        // the shared data is already used on the other node, so the in-use diskless resource would have to
+        // be deactivated to become a copy of it
+        evaluateTest(
+            new ToggleDiskCall(ToggleOp.INTO_DRBD_DISKFUL, ApiConsts.FAIL_IN_USE)
+                .setStorPoolName(TEST_SP_NAME)
+        );
+
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DISK_ADD_REQUESTED)).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isTrue();
+        assertThat(rsc.getProps().getProp(ApiConsts.KEY_STOR_POOL_NAME)).isEqualTo(TEST_DISKLESS_SP_NAME);
+        assertThat(getDrbdNodeId(rsc)).isEqualTo(nodeIdBefore);
+    }
+
+    private int getDrbdNodeId(Resource rsc)
+    {
+        return ((DrbdRscData<?>) rsc.getLayerData()).getNodeId().value;
     }
 
     private class ToggleDiskCall extends AbsApiCallTester

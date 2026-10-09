@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests; satellites log incoming controller requests with the controller's log id
 - Node and resource connections reject changes that would leave a connection path with only one of its two nodes
 - Resource connections can be created with connection paths
+- Toggle-disk into a shared storage pool already used on another node is now rejected while the resource is in
+  use, instead of being half applied
+- Fixed an ImplementationError about a mismatching RscLayerId when creating an inactive resource on a node with a
+  diskless resource, for example a tiebreaker
 
 ## [1.36.0-beta.1] - 2026-11-16
 

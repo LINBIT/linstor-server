@@ -92,6 +92,33 @@ public class CtrlRscActivateApiCallHandler
         return setResourceActiveState(nodeNameRef, rscNameRef, false);
     }
 
+    /**
+     * Continues the deactivation of a resource whose {@link Resource.Flags#INACTIVE} and
+     * {@link Resource.Flags#INACTIVATING} flags the caller already committed, by updating the satellites and
+     * clearing {@link Resource.Flags#INACTIVATING} afterwards.
+     */
+    public Flux<ApiCallRc> continueDeactivation(String nodeNameRef, String rscNameRef)
+    {
+        ResponseContext context = makeRscContext(
+            ApiOperation.makeModifyOperation(),
+            nodeNameRef,
+            rscNameRef
+        );
+
+        return scopeRunner
+            .fluxInTransactionalScope(
+                "Continue deactivation of resource",
+                createLockGuard(),
+                () -> updateSatellitesAndFinishInactivate(
+                    ctrlApiDataLoader.loadRsc(nodeNameRef, rscNameRef),
+                    context,
+                    nodeNameRef,
+                    rscNameRef
+                )
+            )
+            .transform(responses -> responseConverter.reportingExceptions(context, responses));
+    }
+
     private Flux<ApiCallRc> setResourceActiveState(String nodeNameStr, String rscNameStr, boolean active)
     {
         ResponseContext context = makeRscContext(
@@ -218,22 +245,32 @@ public class CtrlRscActivateApiCallHandler
 
                 ctrlTransactionHelper.commit();
 
-                Flux<ApiCallRc> nextStep = finishInactivate(contextRef, nodeNameStrRef, rscNameStrRef);
-
-                ret = ctrlSatelliteUpdateCaller.updateSatellites(rsc, nextStep).transform(
-                    updateResponses -> CtrlResponseUtils.combineResponses(
-                        errorReporter,
-                        updateResponses,
-                        rsc.getResourceDefinition().getName(),
-                        Collections.singleton(rsc.getNode().getName()),
-                        "Resource deactivated on {0}",
-                        "Resource marked inactivate on {0}"
-                    )
-                )
-                    .concatWith(nextStep);
+                ret = updateSatellitesAndFinishInactivate(rsc, contextRef, nodeNameStrRef, rscNameStrRef);
             }
         }
         return ret;
+    }
+
+    private Flux<ApiCallRc> updateSatellitesAndFinishInactivate(
+        Resource rsc,
+        ResponseContext contextRef,
+        String nodeNameStrRef,
+        String rscNameStrRef
+    )
+    {
+        Flux<ApiCallRc> nextStep = finishInactivate(contextRef, nodeNameStrRef, rscNameStrRef);
+
+        return ctrlSatelliteUpdateCaller.updateSatellites(rsc, nextStep).transform(
+            updateResponses -> CtrlResponseUtils.combineResponses(
+                errorReporter,
+                updateResponses,
+                rsc.getResourceDefinition().getName(),
+                Collections.singleton(rsc.getNode().getName()),
+                "Resource deactivated on {0}",
+                "Resource marked inactivate on {0}"
+            )
+        )
+            .concatWith(nextStep);
     }
 
     private Flux<ApiCallRc> finishInactivate(ResponseContext context, String nodeNameStr, String rscNameStr)

@@ -14,6 +14,7 @@ import com.linbit.linstor.core.apicallhandler.controller.autohelper.AutoHelperCo
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.CopySnapsHelper;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
@@ -324,6 +325,35 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         @Nullable Resource.DiskfulBy diskfulByRef
     )
     {
+        return resourceToggleDisk(
+            nodeNameStr,
+            rscNameStr,
+            storPoolNameStr,
+            migrateFromNodeNameStr,
+            layerListRef,
+            toggleOpRef,
+            diskfulByRef,
+            false
+        );
+    }
+
+    /**
+     * Toggles the disk of a resource, optionally leaving it inactive.
+     *
+     * @param inactiveRef Marks the resource {@link Resource.Flags#INACTIVE} in the same transaction as the disk
+     *     addition, as <code>resource create --inactive</code> requests
+     */
+    public Flux<ApiCallRc> resourceToggleDisk(
+        String nodeNameStr,
+        String rscNameStr,
+        @Nullable String storPoolNameStr,
+        @Nullable String migrateFromNodeNameStr,
+        @Nullable List<String> layerListRef,
+        CtrlRscToggleDiskApiCallHandler.ToggleOp toggleOpRef,
+        @Nullable Resource.DiskfulBy diskfulByRef,
+        boolean inactiveRef
+    )
+    {
         return freeCapacityFetcher.fetchThinFreeCapacities(
             Collections.singleton(LinstorParsingUtils.asNodeName(nodeNameStr))
         )
@@ -339,6 +369,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
                     false,
                     Collections.emptyList(),
                     false,
+                    inactiveRef,
                     thinFreeCapacities
                 )
             );
@@ -355,6 +386,37 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         boolean copyAllSnapsRef,
         List<String> snapNamesToCopyRef,
         boolean copySnapsForEvac,
+        @Nullable Map<StorPool.Key, Long> thinFreeCapacitiesRef
+    )
+    {
+        return resourceToggleDisk(
+            nodeNameStr,
+            rscNameStr,
+            storPoolNameStr,
+            migrateFromNodeNameStr,
+            layerListRef,
+            toggleOpRef,
+            diskfulByRef,
+            copyAllSnapsRef,
+            snapNamesToCopyRef,
+            copySnapsForEvac,
+            false,
+            thinFreeCapacitiesRef
+        );
+    }
+
+    private Flux<ApiCallRc> resourceToggleDisk(
+        String nodeNameStr,
+        String rscNameStr,
+        @Nullable String storPoolNameStr,
+        @Nullable String migrateFromNodeNameStr,
+        @Nullable List<String> layerListRef,
+        CtrlRscToggleDiskApiCallHandler.ToggleOp toggleOpRef,
+        @Nullable Resource.DiskfulBy diskfulByRef,
+        boolean copyAllSnapsRef,
+        List<String> snapNamesToCopyRef,
+        boolean copySnapsForEvac,
+        boolean inactiveRef,
         @Nullable Map<StorPool.Key, Long> thinFreeCapacitiesRef
     )
     {
@@ -393,6 +455,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
                         snapNamesToCopyRef,
                         context,
                         copySnapsForEvac,
+                        inactiveRef,
                         thinFreeCapacities
                     )
                 )
@@ -445,6 +508,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         List<String> snapNamesToCopyRef,
         ResponseContext context,
         boolean copySnapsForEvac,
+        boolean inactiveRef,
         @Nullable Map<StorPool.Key, Long> thinFreeCapacities
     )
     {
@@ -507,6 +571,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
                     snapNamesToCopyRef,
                     context,
                     copySnapsForEvac,
+                    inactiveRef,
                     thinFreeCapacities,
                     responses
                 );
@@ -637,6 +702,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         List<String> snapNamesToCopyRef,
         ResponseContext context,
         boolean copySnapsForEvac,
+        boolean inactiveRef,
         @Nullable Map<StorPool.Key, Long> thinFreeCapacities,
         ApiCallRcImpl responses
     )
@@ -671,6 +737,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
                 layerListStr,
                 diskfulByRef,
                 storPoolResult,
+                inactiveRef,
                 responses
             );
         }
@@ -926,14 +993,21 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
 
     /**
      * <ul>
+     *  <li>Refuses an in-use resource if it has to be deactivated, either into a shared storage pool that is
+     *   already used or because <code>inactiveRef</code> is set</li>
      *  <li>Enables {@link Resource.Flags.DISK_ADD_REQUESTED}</li>
      *  <li>Sets {@value ApiConsts#KEY_RSC_MIGRATE_FROM} if necessary</li>
      *  <li>Recreates layer data</li>
+     *  <li>Marks the resource {@link Resource.Flags#INACTIVE} and {@link Resource.Flags#INACTIVATING} in the same
+     *   transaction if <code>inactiveRef</code> is set</li>
      *  <li>Sets {@value ApiConsts#KEY_RSC_DISKFUL_BY} if <code>diskfulByRef</code> is non-null, otherwise removes
      *   the property</li>
      * </ul>
      *
-     * @return A deactivation-flux if required  (empty flux otherwise)
+     * @return A flux that deactivates the resource or continues its deactivation if required (empty flux otherwise)
+     *
+     * @throws ApiRcException {@link ApiConsts#FAIL_IN_USE} if the resource has to be deactivated but is in use, or
+     *     if the migrate-from resource is in use
      */
     private Flux<ApiCallRc> prepareDiskAddition(
         Resource rsc,
@@ -941,12 +1015,20 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         @Nullable List<String> layerListStr,
         @Nullable DiskfulBy diskfulByRef,
         StorPoolResolutionResult storPoolResult,
+        boolean inactiveRef,
         ApiCallRcImpl responses
     )
     {
         Flux<ApiCallRc> deactivateFlux = Flux.empty();
         ResourceDefinition rscDfn = rsc.getResourceDefinition();
         LayerPayload payload = storPoolResult.payload;
+
+        boolean deactivate = storPoolResult.needsDeactivate || inactiveRef;
+        if (deactivate)
+        {
+            // an in-use resource cannot be deactivated, so refuse here while the transaction can still roll back
+            ctrlRscDeleteApiHelper.ensureNotInUse(rsc);
+        }
 
         markDiskAddRequested(rsc);
 
@@ -977,6 +1059,7 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
              * We also have to remove the currently diskless DrbdRscData and free up the node-id as now we must
              * use the shared resource's node-id. We still need to preserve TCP ports though.
              */
+            recordReplacedDrbdLayerRscId(rsc, payload);
             copyDrbdTcpPortsIfExists(rsc, payload);
         }
         else
@@ -995,6 +1078,17 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
 
         ctrlLayerStackHelper.ensureStackDataExists(rsc, layerList, payload);
         setDiskfulByProp(rsc, diskfulByRef);
+
+        if (inactiveRef)
+        {
+            // commit INACTIVE together with the toggle: a separate deactivation would race with the new layer data
+            markInactivating(rsc);
+            ResourceDataUtils.recalculateVolatileRscData(ctrlLayerStackHelper, rsc);
+            deactivateFlux = ctrlRscActivateApiCallHandler.continueDeactivation(
+                rsc.getNode().getName().displayValue,
+                rscDfn.getName().displayValue
+            );
+        }
 
         return deactivateFlux;
     }
@@ -1144,6 +1238,29 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
 
     private void copyDrbdNodeIdIfExists(Resource rsc, LayerPayload payload) throws ImplementationError
     {
+        @Nullable DrbdRscData<Resource> drbdRscData = getDrbdRscDataOrNull(rsc);
+        if (drbdRscData != null)
+        {
+            payload.drbdRsc.replacingOldLayerRscId = drbdRscData.getRscLayerId();
+            payload.drbdRsc.nodeId = drbdRscData.getNodeId().value;
+        }
+    }
+
+    /**
+     * Lets the controller skip late satellite updates for the DrbdRscData that removeLayerData() deletes, without
+     * keeping its node-id.
+     */
+    private void recordReplacedDrbdLayerRscId(Resource rsc, LayerPayload payload) throws ImplementationError
+    {
+        @Nullable DrbdRscData<Resource> drbdRscData = getDrbdRscDataOrNull(rsc);
+        if (drbdRscData != null)
+        {
+            payload.drbdRsc.replacingOldLayerRscId = drbdRscData.getRscLayerId();
+        }
+    }
+
+    private @Nullable DrbdRscData<Resource> getDrbdRscDataOrNull(Resource rsc) throws ImplementationError
+    {
         Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
             getLayerData(rsc),
             DeviceLayerKind.DRBD
@@ -1152,12 +1269,12 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         {
             throw new ImplementationError("Unexpected layer tree");
         }
+        @Nullable DrbdRscData<Resource> ret = null;
         if (!drbdRscDataSet.isEmpty())
         {
-            DrbdRscData<Resource> drbdRscData = (DrbdRscData<Resource>) drbdRscDataSet.iterator().next();
-            payload.drbdRsc.replacingOldLayerRscId = drbdRscData.getRscLayerId();
-            payload.drbdRsc.nodeId = drbdRscData.getNodeId().value;
+            ret = (DrbdRscData<Resource>) drbdRscDataSet.iterator().next();
         }
+        return ret;
     }
 
     private void copyDrbdTcpPortsIfExists(Resource rsc, LayerPayload payload) throws ImplementationError
@@ -1607,6 +1724,18 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         boolean set;
         set = rsc.getStateFlags().isSet(Resource.Flags.DISK_REMOVE_REQUESTED);
         return set;
+    }
+
+    private void markInactivating(Resource rsc)
+    {
+        try
+        {
+            rsc.getStateFlags().enableFlags(Resource.Flags.INACTIVE, Resource.Flags.INACTIVATING);
+        }
+        catch (DatabaseException sqlExc)
+        {
+            throw new ApiDatabaseException(sqlExc);
+        }
     }
 
     private void markDiskAddRequested(Resource rsc)
