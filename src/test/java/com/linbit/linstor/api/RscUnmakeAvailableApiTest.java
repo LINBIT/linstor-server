@@ -339,6 +339,49 @@ public class RscUnmakeAvailableApiTest extends ApiTestBase
         ).isNull();
     }
 
+    @Test
+    public void unmakeAvailableSharedRefusedWhileNodeOffline() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+        setSatelliteOnline(mockSatellite, false);
+        setSatelliteOnline(mockSatellite2, true);
+
+        Node node2 = createSecondNode();
+        createDualActiveExternalLockingRsc(node2);
+
+        evaluateTest(
+            new UnmakeAvailableCall(ApiConsts.FAIL_NOT_CONNECTED)
+                .setRscName(SHARED_RSC_NAME)
+        );
+
+        Resource rsc = testSatelliteNode.getResource(new ResourceName(SHARED_RSC_NAME));
+        assertThat(rsc.getStateFlags().isSomeSet(Resource.Flags.INACTIVE, Resource.Flags.DELETE)).isFalse();
+    }
+
+    @Test
+    public void unmakeAvailableSharedInactiveDeletedWhileNodeOffline() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+        setSatelliteOnline(mockSatellite, false);
+        setSatelliteOnline(mockSatellite2, true);
+
+        Node node2 = createSecondNode();
+        createDualActiveExternalLockingRsc(node2);
+        enterScope();
+        testSatelliteNode.getResource(new ResourceName(SHARED_RSC_NAME)).getStateFlags()
+            .enableFlags(Resource.Flags.INACTIVE);
+        commitAndCleanUp(true);
+
+        evaluateTest(
+            new UnmakeAvailableCall()
+                .setRscName(SHARED_RSC_NAME),
+            false
+        );
+
+        Resource rsc = testSatelliteNode.getResource(new ResourceName(SHARED_RSC_NAME));
+        assertThat(rsc == null || rsc.getStateFlags().isSet(Resource.Flags.DELETE)).isTrue();
+    }
+
     /*
      * helpers
      */

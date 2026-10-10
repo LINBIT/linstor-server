@@ -333,6 +333,7 @@ public class CtrlRscMakeAvailableApiCallHandler
                 }
                 else
                 {
+                    ctrlRscActivateApiCallHandler.ensureActiveSharedNodeOnline(activeRsc);
                     flux = ctrlRscActivateApiCallHandler.deactivateRsc(
                         activeRsc.getNode().getName().displayValue,
                         activeRsc.getResourceDefinition().getName().displayValue
@@ -446,6 +447,7 @@ public class CtrlRscMakeAvailableApiCallHandler
                 else if (activeRsc != null)
                 {
                     // try to deactivate already active resource first
+                    ctrlRscActivateApiCallHandler.ensureActiveSharedNodeOnline(activeRsc);
                     flux = ctrlRscActivateApiCallHandler.deactivateRsc(
                         activeRsc.getNode().getName().displayValue,
                         activeRsc.getResourceDefinition().getName().displayValue
@@ -688,7 +690,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         @Nullable Resource activeSharedRsc = applies ? getActiveSharedRsc(rscDfn, rsc, node, createRscPojo) : null;
         if (activeSharedRsc != null)
         {
-            ensureActiveSharedNodeOnline(activeSharedRsc);
+            ctrlRscActivateApiCallHandler.ensureActiveSharedNodeOnline(activeSharedRsc);
             if (liveMigrateHelper.findMigrationSource(rscDfn, tgtNodeNameRef) == null &&
                 !isInUseOrOpen(activeSharedRsc))
             {
@@ -700,49 +702,6 @@ public class CtrlRscMakeAvailableApiCallHandler
             }
         }
         return handling;
-    }
-
-    /**
-     * Refuses to work around an active copy in a shared storage pool while its node is offline and not evicted.
-     * The node might still use the shared data, and a DRBD diskless peer could only connect to that node.
-     * Replacing the INACTIVE copy with such a peer would also keep the target from taking the shared data over
-     * once the node is evicted or lost.
-     *
-     * @throws ApiRcException {@link ApiConsts#FAIL_NOT_CONNECTED} if the node of the active copy is offline
-     */
-    private void ensureActiveSharedNodeOnline(Resource activeSharedRsc)
-    {
-        Node activeNode = activeSharedRsc.getNode();
-        @Nullable Peer peer = activeNode.getPeer();
-        if ((peer == null || peer.getConnectionStatus() != ApiConsts.ConnectionStatus.ONLINE) &&
-            !activeNode.isEvicted())
-        {
-            String nodeName = activeNode.getName().displayValue;
-            throw new ApiRcException(
-                ApiCallRcImpl.entryBuilder(
-                    ApiConsts.FAIL_NOT_CONNECTED,
-                    "Cannot make a resource available while the node with its active copy in the shared " +
-                        "storage pool is offline"
-                )
-                    .setCause(
-                        String.format(
-                            "Node '%s' is not connected, so the controller cannot confirm whether the resource " +
-                                "is in use there. The node might still be writing to the shared data.",
-                            nodeName
-                        )
-                    )
-                    .setCorrection(
-                        String.format(
-                            "Reconnect the satellite on node '%s', or, once the node is fenced or known to be " +
-                                "down, run 'node lost' or evict the node (REST API or auto-evict) so that another " +
-                                "node can take over the shared data.",
-                            nodeName
-                        )
-                    )
-                    .setSkipErrorReport(true)
-                    .build()
-            );
-        }
     }
 
     /**

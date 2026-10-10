@@ -139,6 +139,7 @@ public class CtrlRscUnmakeAvailableApiCallHandler
                 }
                 if (otherUsable)
                 {
+                    ctrlRscActivateApiCallHandler.ensureActiveSharedNodeOnline(rsc);
                     /*
                      * The data lives in the shared LV which is still referenced by another resource.
                      * Deactivate first so the satellite releases the volume without touching the shared

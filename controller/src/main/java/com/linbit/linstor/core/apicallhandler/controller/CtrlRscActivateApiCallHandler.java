@@ -14,6 +14,7 @@ import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
 import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.apicallhandler.response.ResponseConverter;
+import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.Flags;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
@@ -21,6 +22,7 @@ import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
@@ -85,12 +87,18 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
 
     public Flux<ApiCallRc> activateRsc(String nodeNameRef, String rscNameRef)
     {
-        return setResourceActiveState(nodeNameRef, rscNameRef, true);
+        return setResourceActiveState(nodeNameRef, rscNameRef, true, true);
     }
 
+    /**
+     * Deactivates the given resource. It is refused while the resource is in use, or, for an active copy in a
+     * shared storage pool, while its node is offline and not evicted (see
+     * {@link #ensureActiveSharedNodeOnline}). A refusal ends up as an error entry in the returned flux and
+     * does not stop what the caller chains after it.
+     */
     public Flux<ApiCallRc> deactivateRsc(String nodeNameRef, String rscNameRef)
     {
-        return setResourceActiveState(nodeNameRef, rscNameRef, false);
+        return setResourceActiveState(nodeNameRef, rscNameRef, false, true);
     }
 
     @Override
@@ -134,7 +142,21 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
             .transform(responses -> responseConverter.reportingExceptions(context, responses));
     }
 
-    private Flux<ApiCallRc> setResourceActiveState(String nodeNameStr, String rscNameStr, boolean active)
+    /**
+     * Deactivates a copy that the same resource create call just added. Its satellite never activated it, so
+     * the deactivation does not need to be confirmed and also works while the node is offline.
+     */
+    public Flux<ApiCallRc> deactivateNewRsc(String nodeNameRef, String rscNameRef)
+    {
+        return setResourceActiveState(nodeNameRef, rscNameRef, false, false);
+    }
+
+    private Flux<ApiCallRc> setResourceActiveState(
+        String nodeNameStr,
+        String rscNameStr,
+        boolean active,
+        boolean requireConfirmableDeactivation
+    )
     {
         ResponseContext context = makeRscContext(
             ApiOperation.makeModifyOperation(),
@@ -150,6 +172,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
                     nodeNameStr,
                     rscNameStr,
                     active,
+                    requireConfirmableDeactivation,
                     context
                 )
             )
@@ -160,6 +183,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
         String nodeNameStrRef,
         String rscNameStrRef,
         boolean activate,
+        boolean requireConfirmableDeactivation,
         ResponseContext contextRef
     )
     {
@@ -242,6 +266,11 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
                             .setSkipErrorReport(true)
                             .build()
                     );
+                }
+                // before the in-use check, whose state from an offline node may be stale
+                if (requireConfirmableDeactivation)
+                {
+                    ensureActiveSharedNodeOnline(rsc);
                 }
                 if (isInUseOrOpen(rsc))
                 {
@@ -454,11 +483,62 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
         return initiator;
     }
 
+    /**
+     * Refuses to deactivate or work around an active copy in a shared storage pool while its node is offline and
+     * not evicted. The node might still use the shared data, and after a reconnect attempt the controller has no
+     * in-use state for it. A DRBD diskless peer could also only connect to that node. Callers that chain more work
+     * after {@link #deactivateRsc} have to call this first, since a refused deactivation only ends up as an entry
+     * in the returned flux and does not stop what follows.
+     *
+     * @throws ApiRcException {@link ApiConsts#FAIL_NOT_CONNECTED} if the node of the active copy is offline
+     */
+    public void ensureActiveSharedNodeOnline(Resource rscRef)
+    {
+        Node node = rscRef.getNode();
+        if (!isFlagSet(rscRef, Resource.Flags.INACTIVE) &&
+            sharedRscMgr.isBackedBySharedStorPool(rscRef) &&
+            !isNodeOnline(node) &&
+            !node.isEvicted())
+        {
+            String nodeName = node.getName().displayValue;
+            throw new ApiRcException(
+                ApiCallRcImpl.entryBuilder(
+                    ApiConsts.FAIL_NOT_CONNECTED,
+                    "The node with the active copy of the resource in a shared storage pool is offline"
+                )
+                    .setCause(
+                        String.format(
+                            "Node '%s' is not connected, so the controller cannot confirm whether the resource " +
+                                "is in use there. The node might still be writing to the shared data.",
+                            nodeName
+                        )
+                    )
+                    .setCorrection(
+                        String.format(
+                            "Reconnect the satellite on node '%s', or, once the node is fenced or known to be " +
+                                "down, run 'node lost' or evict the node (REST API or auto-evict) so that another " +
+                                "node can take over the shared data.",
+                            nodeName
+                        )
+                    )
+                    .setSkipErrorReport(true)
+                    .build()
+            );
+        }
+    }
+
+    private static boolean isNodeOnline(Node node)
+    {
+        @Nullable Peer peer = node.getPeer();
+        return peer != null && peer.getConnectionStatus() == ApiConsts.ConnectionStatus.ONLINE;
+    }
+
     private boolean isInUseOrOpen(Resource rscRef)
     {
         boolean ret = false;
+        @Nullable Peer peer = rscRef.getNode().getPeer();
         // this is much more complicated than it should be ....
-        SatelliteResourceState stltRscState = rscRef.getNode().getPeer()
+        @Nullable SatelliteResourceState stltRscState = peer == null ? null : peer
             .getSatelliteState()
             .getResourceStates()
             .get(rscRef.getResourceDefinition().getName());

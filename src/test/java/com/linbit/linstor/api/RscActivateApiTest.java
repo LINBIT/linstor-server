@@ -208,6 +208,32 @@ public class RscActivateApiTest extends ApiTestBase
         return ((DrbdRscData<Resource>) node.getResource(testRscName).getLayerData()).getNodeId().value;
     }
 
+    private List<Flux<ApiCallRc>> createResourceOnNodeWithAutoFlux(String nodeName, String storPoolName)
+        throws Exception
+    {
+        enterScope();
+
+        Map<String, String> rscProps = new TreeMap<>();
+        rscProps.put(ApiConsts.KEY_STOR_POOL_NAME, storPoolName);
+        List<Flux<ApiCallRc>> autoFlux = ctrlRscCrtApiHelper.createResourceDb(
+            nodeName,
+            TEST_RSC_NAME,
+            0L,
+            rscProps,
+            Collections.emptyList(),
+            null,
+            null,
+            null,
+            null,
+            Collections.emptyList(),
+            Resource.DiskfulBy.USER,
+            false
+        ).objA;
+
+        leaveScope();
+        return autoFlux;
+    }
+
     private Resource getRscOnNodeA() throws Exception
     {
         return testNodeA.getResource(testRscName);
@@ -436,6 +462,73 @@ public class RscActivateApiTest extends ApiTestBase
         );
 
         assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void deactivateSharedRefusedWhileNodeOffline() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SHARED_SP_NAME);
+        setSatelliteOnline(mockSatelliteA, false);
+
+        evaluateTest(new DeactivateRscCall(ApiConsts.FAIL_NOT_CONNECTED));
+
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+    }
+
+    @Test
+    public void deactivateSharedOnEvictedNode() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SHARED_SP_NAME);
+        setSatelliteOnline(mockSatelliteA, false);
+        enterScope();
+        testNodeA.markEvicted();
+        leaveScope();
+
+        evaluateTest(new DeactivateRscCall(), false);
+
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void deactivateNotSharedWhileNodeOffline() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SP_NAME);
+        setSatelliteOnline(mockSatelliteA, false);
+
+        evaluateTest(
+            new DeactivateRscCall(
+                ApiConsts.WARN_NOT_CONNECTED,
+                ApiConsts.MODIFIED,
+                ApiConsts.WARN_NOT_CONNECTED,
+                ApiConsts.MODIFIED
+            )
+        );
+
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void newSharedCopyOnOfflineNodeIsDeactivated() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SHARED_SP_NAME);
+        setSatelliteOnline(mockSatelliteB, false);
+
+        List<Flux<ApiCallRc>> autoFlux = createResourceOnNodeWithAutoFlux(TEST_NODE_B, TEST_SHARED_SP_NAME);
+        Flux.concat(autoFlux).contextWrite(contextWrite()).blockLast();
+
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(testNodeB.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void deactivateSharedWithoutPeerFailsNotConnected() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SHARED_SP_NAME);
+        testNodeA.setPeer(null);
+
+        evaluateTest(new DeactivateRscCall(ApiConsts.FAIL_NOT_CONNECTED));
+
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
     }
 
     @Test

@@ -599,7 +599,7 @@ public class CtrlRscCrtApiHelper
         if (!allowDualActiveSharedRef && !isFlagSet(rsc, Resource.Flags.INACTIVE) &&
             !sharedRscMgr.isActivationAllowed(rsc))
         {
-            autoFlux.add(ctrlRscActivateApiCallHandler.deactivateRsc(nodeNameStr, rscNameStr));
+            autoFlux.add(ctrlRscActivateApiCallHandler.deactivateNewRsc(nodeNameStr, rscNameStr));
         }
 
         // a copy of a shared-SP resource also holds all snapshots of the resource-definition (the

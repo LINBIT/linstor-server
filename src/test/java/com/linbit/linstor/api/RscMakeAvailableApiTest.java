@@ -657,6 +657,65 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     }
 
     @Test
+    public void makeAvailableSharedRefusedWhileActiveNodeOffline() throws Exception
+    {
+        // the node with the active copy is offline, so the controller cannot confirm that the shared
+        // data is released there: it might still be in use (linstor-server#1431)
+        Resource rsc = createSharedStorPoolRsc(DeviceProviderKind.LVM, false, false);
+        Resource rsc2 = createSharedStorPoolRscOnNode(testNode2Name, true);
+        setSatelliteOnline(mockSatellite, false);
+
+        evaluateTest(
+            new MakeAvailableCall(ApiConsts.FAIL_NOT_CONNECTED)
+                .setRscName(SHARED_RSC_NAME)
+                .setNodeName(testNode2Name.displayValue)
+        );
+
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(rsc2.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void makeAvailableSharedNewCopyRefusedWhileActiveNodeOffline() throws Exception
+    {
+        // same with a copy that has to be created first: the active copy stays active and no new copy
+        // of the shared data is created
+        Resource rsc = createSharedStorPoolRsc(DeviceProviderKind.LVM, false, false);
+        setSatelliteOnline(mockSatellite, false);
+
+        evaluateTest(
+            new MakeAvailableCall(ApiConsts.FAIL_NOT_CONNECTED)
+                .setRscName(SHARED_RSC_NAME)
+                .setNodeName(testNode2Name.displayValue)
+        );
+
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(nodesMap.get(testNode2Name).getResource(new ResourceName(SHARED_RSC_NAME))).isNull();
+    }
+
+    @Test
+    public void makeAvailableSharedEvictedNodeIsTakenOver() throws Exception
+    {
+        // an evicted node was declared dead, so the other node may take over the shared data
+        Resource rsc = createSharedStorPoolRsc(DeviceProviderKind.LVM, false, false);
+        Resource rsc2 = createSharedStorPoolRscOnNode(testNode2Name, true);
+        setSatelliteOnline(mockSatellite, false);
+        enterScope();
+        testSatelliteNode.markEvicted();
+        commitAndCleanUp(true);
+
+        evaluateTest(
+            new MakeAvailableCall()
+                .setRscName(SHARED_RSC_NAME)
+                .setNodeName(testNode2Name.displayValue),
+            false
+        );
+
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        assertThat(rsc2.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+    }
+
+    @Test
     public void makeAvailableDualPrimaryExternalLockingDualActive() throws Exception
     {
         // live migration on an externally locked shared pool: the migration source stays active and
