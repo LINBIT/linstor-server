@@ -8,6 +8,7 @@ import com.linbit.linstor.backupshipping.BackupShippingUtils;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotDeleteApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotRestoreApiCallHandler;
@@ -15,7 +16,9 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotRollbackApi
 import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.controller.req.CreateMultiSnapRequest;
 import com.linbit.linstor.core.apicallhandler.controller.req.CreateMultiSnapRequest.SnapReq;
+import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
+import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.SharedStorPoolName;
@@ -856,6 +859,99 @@ public class SnapshotApiTest extends ApiTestBase
 
         assertThat(rscDfnMap.get(sharedRscName).getSnapshotDfn(testSnapName)).isNull();
         assertThat(deleteMarkedPerUpdate).contains(2);
+    }
+
+    @Test
+    public void delSnapSharedSpDfnAlreadyDeletingWithInactiveCopy() throws Exception
+    {
+        // a snapshot canceled because a peer is not UpToDate has its definition flagged DELETE
+        // before the deletion starts: the staggered deletion still has to remove the inactive
+        // copy's snapshot before the definition
+        Resource[] rscs = deploySharedResource();
+        setRscActive(rscs[0], true);
+        SnapshotDefinition snapDfn = createSnapshotOnNode(rscs[0], TEST_SNAP_NAME);
+        addSnapshotOnNode(snapDfn, rscs[1]);
+        enterScope();
+        snapDfn.getFlags().enableFlags(SnapshotDefinition.Flags.DELETE);
+        leaveScope();
+        satelliteOnline();
+        satellite2Online();
+        List<Integer> deleteMarkedPerUpdate = recordDeleteMarkedSnapshotsPerUpdate(snapDfn);
+
+        evaluateTest(
+            new DeleteSnapshotCall()
+                .setRscName(SHARED_RSC_NAME),
+            false
+        );
+
+        assertThat(rscDfnMap.get(sharedRscName).getSnapshotDfn(testSnapName)).isNull();
+        // the inactive copy's snapshot is removed in the second phase, never together with the executor's
+        assertThat(deleteMarkedPerUpdate).contains(1).doesNotContain(2);
+    }
+
+    @Test
+    public void reconnectFinishesDeferredSharedSnapshotDeletion() throws Exception
+    {
+        // the executor's deletion was not confirmed before its satellite went away, so the second phase never ran
+        Resource[] rscs = deploySharedResource();
+        setRscActive(rscs[0], true);
+        SnapshotDefinition snapDfn = createSnapshotOnNode(rscs[0], TEST_SNAP_NAME);
+        addSnapshotOnNode(snapDfn, rscs[1]);
+        enterScope();
+        snapDfn.getFlags().enableFlags(SnapshotDefinition.Flags.DELETE);
+        for (Snapshot snap : snapDfn.getAllSnapshots())
+        {
+            if (snap.getNode().equals(rscs[0].getNode()))
+            {
+                snap.getFlags().enableFlags(Snapshot.Flags.DELETE);
+            }
+        }
+        leaveScope();
+        satelliteOnline();
+        satellite2Online();
+
+        ResponseContext context = CtrlSnapshotApiCallHandler.makeSnapshotDfnContext(
+            ApiOperation.makeDeleteOperation(),
+            sharedRscName,
+            testSnapName
+        );
+        for (Flux<ApiCallRc> flux : snapDelApiCallHandlerProvider.get()
+            .resourceDefinitionConnected(rscDfnMap.get(sharedRscName), context))
+        {
+            collect(flux);
+        }
+
+        assertThat(rscDfnMap.get(sharedRscName).getSnapshotDfn(testSnapName)).isNull();
+    }
+
+    @Test
+    public void reconnectStaggersSharedSnapshotDeletionNotStarted() throws Exception
+    {
+        // a canceled snapshot whose satellite update failed has its definition flagged DELETE, but no snapshot
+        Resource[] rscs = deploySharedResource();
+        setRscActive(rscs[0], true);
+        SnapshotDefinition snapDfn = createSnapshotOnNode(rscs[0], TEST_SNAP_NAME);
+        addSnapshotOnNode(snapDfn, rscs[1]);
+        enterScope();
+        snapDfn.getFlags().enableFlags(SnapshotDefinition.Flags.DELETE);
+        leaveScope();
+        satelliteOnline();
+        satellite2Online();
+        List<Integer> deleteMarkedPerUpdate = recordDeleteMarkedSnapshotsPerUpdate(snapDfn);
+
+        ResponseContext context = CtrlSnapshotApiCallHandler.makeSnapshotDfnContext(
+            ApiOperation.makeDeleteOperation(),
+            sharedRscName,
+            testSnapName
+        );
+        for (Flux<ApiCallRc> flux : snapDelApiCallHandlerProvider.get()
+            .resourceDefinitionConnected(rscDfnMap.get(sharedRscName), context))
+        {
+            collect(flux);
+        }
+
+        assertThat(rscDfnMap.get(sharedRscName).getSnapshotDfn(testSnapName)).isNull();
+        assertThat(deleteMarkedPerUpdate).contains(1).doesNotContain(2);
     }
 
     @Test

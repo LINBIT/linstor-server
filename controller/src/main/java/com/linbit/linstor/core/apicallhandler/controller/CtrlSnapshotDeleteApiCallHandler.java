@@ -116,7 +116,24 @@ public class CtrlSnapshotDeleteApiCallHandler implements CtrlSatelliteConnection
         {
             if (snapshotDfn.getFlags().isSet(SnapshotDefinition.Flags.DELETE))
             {
-                fluxes.add(deleteSnapshotsOnNodes(rscDfn.getName(), snapshotDfn.getName()));
+                Flux<ApiCallRc> flux;
+                if (!hasSnapshotsWithDeleteFlag(snapshotDfn, false))
+                {
+                    flux = deleteSnapshotsOnNodes(rscDfn.getName(), snapshotDfn.getName());
+                }
+                else if (hasSnapshotsWithDeleteFlag(snapshotDfn, true))
+                {
+                    // the second phase of a staggered shared deletion did not run before the connection was lost
+                    flux = deleteSnapshotsOnNodes(rscDfn.getName(), snapshotDfn.getName())
+                        .concatWith(deleteDeferredSharedSnapshots(rscDfn.getName(), snapshotDfn.getName()));
+                }
+                else
+                {
+                    // the deletion never started (e.g. a canceled snapshot whose satellite update failed), so
+                    // classify the snapshots as "snapshot delete" does to keep a shared deletion staggered
+                    flux = deleteSnapshot(rscDfn.getName(), snapshotDfn.getName(), null);
+                }
+                fluxes.add(flux);
             }
         }
 
@@ -388,6 +405,20 @@ public class CtrlSnapshotDeleteApiCallHandler implements CtrlSatelliteConnection
         return Flux.<ApiCallRc>just(responses)
             .concatWith(deleteSnapshotsOnNodes(rscName, snapshotName))
             .concatWith(phase2Flux);
+    }
+
+    private boolean hasSnapshotsWithDeleteFlag(SnapshotDefinition snapshotDfn, boolean deleteFlagSet)
+    {
+        boolean ret = false;
+        for (Snapshot snapshot : getAllSnapshots(snapshotDfn))
+        {
+            if (isFlagSet(snapshot, Snapshot.Flags.DELETE) == deleteFlagSet)
+            {
+                ret = true;
+                break;
+            }
+        }
+        return ret;
     }
 
     /**
@@ -722,7 +753,10 @@ public class CtrlSnapshotDeleteApiCallHandler implements CtrlSatelliteConnection
                     )
                 );
             }
-            if (isFlagSet(snapshotDfn, SnapshotDefinition.Flags.DELETE))
+            // the first phase of a staggered shared-SP deletion keeps the deferred snapshots, the
+            // second phase deletes the definition with them
+            if (isFlagSet(snapshotDfn, SnapshotDefinition.Flags.DELETE) &&
+                getAllSnapshotsPrivileged(snapshotDfn).isEmpty())
             {
                 UUID uuid = snapshotDfn.getUuid();
                 deleteSnapshotDfnPrivileged(snapshotDfn);
