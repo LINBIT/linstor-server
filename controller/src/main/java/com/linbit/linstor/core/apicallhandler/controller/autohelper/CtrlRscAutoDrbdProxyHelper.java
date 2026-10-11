@@ -1,7 +1,6 @@
 package com.linbit.linstor.core.apicallhandler.controller.autohelper;
 
 import com.linbit.linstor.PriorityProps;
-import com.linbit.linstor.api.ApiCallRcImpl;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlDrbdProxyHelper;
 import com.linbit.linstor.core.objects.Node;
@@ -9,6 +8,7 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceConnection;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.repository.SystemConfRepository;
+import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.storage.kinds.ExtTools;
 import com.linbit.linstor.storage.kinds.ExtToolsInfo;
 
@@ -20,15 +20,18 @@ import java.util.Iterator;
 @Singleton
 public class CtrlRscAutoDrbdProxyHelper implements AutoHelper
 {
+    private final ErrorReporter errorReporter;
     private final CtrlDrbdProxyHelper drbdProxyHelper;
     private final SystemConfRepository systemConfRepository;
 
     @Inject
     CtrlRscAutoDrbdProxyHelper(
+        ErrorReporter errorReporterRef,
         CtrlDrbdProxyHelper drbdProxyHelperRef,
         SystemConfRepository systemConfRepositoryRef
     )
     {
+        errorReporter = errorReporterRef;
         drbdProxyHelper = drbdProxyHelperRef;
         systemConfRepository = systemConfRepositoryRef;
     }
@@ -61,7 +64,7 @@ public class CtrlRscAutoDrbdProxyHelper implements AutoHelper
                     {
                         if (isAutoDrbdProxyBeEnabled(firstRsc, secondRsc))
                         {
-                            enableDrbdProxyIfNotEnabledYet(firstRsc, secondRsc, ctx.responses);
+                            enableDrbdProxyIfNotEnabledYet(firstRsc, secondRsc, ctx);
                             // we do not disable proxy automatically. never.
                         }
                     }
@@ -74,7 +77,7 @@ public class CtrlRscAutoDrbdProxyHelper implements AutoHelper
     private void enableDrbdProxyIfNotEnabledYet(
         Resource firstRscRef,
         Resource secondRscRef,
-        ApiCallRcImpl apiCallRcImplRef
+        AutoHelperContext ctx
     )
     {
         ResourceConnection rscConn = firstRscRef.getAbsResourceConnection(secondRscRef);
@@ -99,10 +102,11 @@ public class CtrlRscAutoDrbdProxyHelper implements AutoHelper
                 // drbdProxyHelper should have created the rscConn
                 rscConn = firstRscRef.getAbsResourceConnection(secondRscRef);
             }
-            apiCallRcImplRef.addEntry(
-                "Enabled drbd-proxy for " + rscConn.toString(),
-                ApiConsts.INFO_AUTO_DRBD_PROXY_CREATED
-            );
+            String msg = "Enabled drbd-proxy for " + rscConn.toString();
+            errorReporter.logInfo(msg);
+            ctx.responses.addEntry(msg, ApiConsts.INFO_AUTO_DRBD_PROXY_CREATED);
+            // both ends have to switch to drbd-proxy at once, otherwise the DRBD connection stays in Connecting
+            ctx.requiresUpdateFlux = true;
         }
     }
 

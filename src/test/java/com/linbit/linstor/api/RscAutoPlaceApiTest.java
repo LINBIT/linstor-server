@@ -2,6 +2,7 @@ package com.linbit.linstor.api;
 
 import com.linbit.ImplementationError;
 import com.linbit.InvalidNameException;
+import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiConsts.ConnectionStatus;
 import com.linbit.linstor.api.interfaces.AutoSelectFilterApi;
@@ -11,6 +12,11 @@ import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscAutoPlaceApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
+import com.linbit.linstor.core.apicallhandler.controller.autohelper.AutoHelperContext;
+import com.linbit.linstor.core.apicallhandler.controller.autohelper.AutoHelperResult;
+import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
+import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
+import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.SharedStorPoolName;
@@ -99,6 +105,7 @@ public class RscAutoPlaceApiTest extends ApiTestBase
 
     @Inject private CtrlRscAutoPlaceApiCallHandler rscAutoPlaceApiCallHandler;
     @Inject private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
+    @Inject private CtrlRscAutoHelper ctrlRscAutoHelper;
 
     private static final StorPoolName DFLT_DISKLESS_STOR_POOL_NAME;
 
@@ -2395,6 +2402,78 @@ public class RscAutoPlaceApiTest extends ApiTestBase
         assertNotNull(rscCon23);
         assertNotNull(rscCon23.getDrbdProxyPortSource());
         assertTrue(rscCon23.getStateFlags().isSet(ResourceConnection.Flags.LOCAL_DRBD_PROXY));
+    }
+
+    /**
+     * The auto-helpers also run without a resource change, for example after a satellite's full sync. If the
+     * drbd-proxy auto-helper enables the proxy on an already deployed connection in such a run, both satellites
+     * have to be updated, otherwise the one end that happens to get an update first connects through drbd-proxy
+     * while the other still connects directly.
+     */
+    @Test
+    public void autoDrbdProxyOnExistingRscUpdatesSatellitesTest() throws Exception
+    {
+        enterScope();
+        ctrlConf.setProp(ApiConsts.NAMESPC_DRBD_PROXY + "/" + ApiConsts.KEY_DRBD_PROXY_AUTO_ENABLE, "true");
+        commitAndCleanUp(true);
+
+        new RscAutoPlaceApiCall(TEST_RSC_NAME, 2, false)
+            .addVlmDfn(TEST_RSC_NAME, 0, 1 * GB)
+            .stltBuilder("stlt1")
+                .setNodeProp(ApiConsts.KEY_SITE, "A")
+                .addStorPool("sp1", 100 * GB, LVM)
+                .setExtToolSupported(ExtTools.DRBD_PROXY, true, 42, 42, 9001)
+                .build()
+            .stltBuilder("stlt2")
+                .setNodeProp(ApiConsts.KEY_SITE, "B")
+                .addStorPool("sp1", 100 * GB, LVM)
+                .setExtToolSupported(ExtTools.DRBD_PROXY, true, 42, 42, 9001)
+                .build()
+            // deployed before the auto-helper gets to see them, as with a node that got drbd-proxy later
+            .addRsc(TEST_RSC_NAME, "sp1", "stlt1", "stlt2");
+
+        Peer peer1 = nodesMap.get(new NodeName("stlt1")).getPeer();
+        Peer peer2 = nodesMap.get(new NodeName("stlt2")).getPeer();
+        Mockito.when(peer1.apiCall(anyString(), any())).thenReturn(Flux.empty());
+        Mockito.when(peer2.apiCall(anyString(), any())).thenReturn(Flux.empty());
+
+        ResourceDefinition rscDfn = rscDfnMap.get(new ResourceName(TEST_RSC_NAME));
+        Resource rsc1 = rscDfn.getResource(new NodeName("stlt1"));
+        Resource rsc2 = rscDfn.getResource(new NodeName("stlt2"));
+        assertNull(rsc1.getAbsResourceConnection(rsc2));
+
+        runAutoHelpers(rscDfn);
+
+        ResourceConnection rscCon = rsc1.getAbsResourceConnection(rsc2);
+        assertNotNull(rscCon);
+        assertTrue(rscCon.getStateFlags().isSet(ResourceConnection.Flags.LOCAL_DRBD_PROXY));
+        Mockito.verify(peer1).apiCall(Mockito.eq(InternalApiConsts.API_CHANGED_RSC), any());
+        Mockito.verify(peer2).apiCall(Mockito.eq(InternalApiConsts.API_CHANGED_RSC), any());
+
+        // proxy already enabled: a further run must not update the satellites again
+        Mockito.clearInvocations(peer1, peer2);
+        runAutoHelpers(rscDfn);
+        Mockito.verify(peer1, Mockito.never()).apiCall(Mockito.eq(InternalApiConsts.API_CHANGED_RSC), any());
+        Mockito.verify(peer2, Mockito.never()).apiCall(Mockito.eq(InternalApiConsts.API_CHANGED_RSC), any());
+    }
+
+    private void runAutoHelpers(ResourceDefinition rscDfn) throws Exception
+    {
+        Map<String, String> objRefs = new TreeMap<>();
+        objRefs.put(ApiConsts.KEY_RSC_DFN, rscDfn.getName().displayValue);
+        ResponseContext context = new ResponseContext(
+            ApiOperation.makeModifyOperation(),
+            "Resource definition " + rscDfn.getName(),
+            "resource definition " + rscDfn.getName(),
+            ApiConsts.MASK_RSC_DFN,
+            objRefs
+        );
+
+        enterScope();
+        AutoHelperResult result = ctrlRscAutoHelper.manage(new AutoHelperContext(new ApiCallRcImpl(), context, rscDfn));
+        commitAndCleanUp(true);
+
+        collect(result.flux());
     }
 
     @Test

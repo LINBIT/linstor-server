@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed resources staying INACTIVATING after the controller restarted or lost the satellite during a deactivation
 - Fixed toggle-disk of an inactive copy in a shared storage pool back to diskless reusing the shared peer's DRBD
   node-id, which made drbdadm adjust fail on both nodes
+- DRBD Proxy: Automatically enabling DRBD Proxy on an existing resource connection now updates both satellites,
+  instead of leaving one end connecting directly until its next full sync or update
 
 ## [1.36.0-beta.1] - 2026-11-16
 
