@@ -72,7 +72,6 @@ import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -1071,14 +1070,12 @@ public class RscDrbdLayerHelper extends
         NodeId nodeId;
         if (nodeIdIntRef == null)
         {
-            int[] occupiedIds = new int[drbdRscDfnData.getDrbdRscDataList().size()];
-            int idx = 0;
-            for (DrbdRscData<Resource> drbdRscData : drbdRscDfnData.getDrbdRscDataList())
-            {
-                occupiedIds[idx] = drbdRscData.getNodeId().value;
-                ++idx;
-            }
-            Arrays.sort(occupiedIds);
+            // copies of the same data in a shared storage pool share one node id, but the allocator needs unique ids
+            int[] occupiedIds = drbdRscDfnData.getDrbdRscDataList().stream()
+                .mapToInt(drbdRscData -> drbdRscData.getNodeId().value)
+                .sorted()
+                .distinct()
+                .toArray();
             nodeId = NodeIdAlloc.getFreeNodeId(occupiedIds);
         }
         else

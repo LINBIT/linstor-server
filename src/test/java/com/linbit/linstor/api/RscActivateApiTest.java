@@ -18,6 +18,7 @@ import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.externaltools.ExtToolsManager;
@@ -45,6 +46,9 @@ public class RscActivateApiTest extends ApiTestBase
 {
     private static final String TEST_NODE_A = "TestNodeA";
     private static final String TEST_NODE_B = "TestNodeB";
+    private static final String TEST_NODE_C = "TestNodeC";
+    private static final String TEST_NODE_D = "TestNodeD";
+    private static final String TEST_NODE_E = "TestNodeE";
     private static final String TEST_RSC_NAME = "TestRsc";
     private static final String TEST_SP_NAME = "TestStorPool";
     private static final String TEST_SHARED_SP_NAME = "TestSharedStorPool";
@@ -63,6 +67,15 @@ public class RscActivateApiTest extends ApiTestBase
 
     @Mock
     protected Peer mockSatelliteB;
+
+    @Mock
+    protected Peer mockSatelliteC;
+
+    @Mock
+    protected Peer mockSatelliteD;
+
+    @Mock
+    protected Peer mockSatelliteE;
 
     @Mock
     protected ExtToolsManager mockExtToolsMgr;
@@ -185,6 +198,12 @@ public class RscActivateApiTest extends ApiTestBase
         );
 
         leaveScope();
+    }
+
+    @SuppressWarnings("unchecked")
+    private int getDrbdNodeId(Node node)
+    {
+        return ((DrbdRscData<Resource>) node.getResource(testRscName).getLayerData()).getNodeId().value;
     }
 
     private Resource getRscOnNodeA() throws Exception
@@ -340,6 +359,39 @@ public class RscActivateApiTest extends ApiTestBase
         );
 
         assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void createRscNextToSharedCopiesGetsUnusedNodeId() throws Exception
+    {
+        // the copies on node A and node B use the same shared data and therefore one DRBD node id. With that
+        // shared node id between the ids of other resources, every further resource still needs an unused one
+        stubSatellitePeer(mockSatelliteC, mockExtToolsMgr, new SatelliteState(), true);
+        stubSatellitePeer(mockSatelliteD, mockExtToolsMgr, new SatelliteState(), true);
+        stubSatellitePeer(mockSatelliteE, mockExtToolsMgr, new SatelliteState(), true);
+        enterScope();
+        Node testNodeC = createSatelliteNode(new NodeName(TEST_NODE_C), mockSatelliteC);
+        Node testNodeD = createSatelliteNode(new NodeName(TEST_NODE_D), mockSatelliteD);
+        Node testNodeE = createSatelliteNode(new NodeName(TEST_NODE_E), mockSatelliteE);
+        leaveScope();
+
+        createResourceOnNode(TEST_NODE_C, TEST_SP_NAME);
+        createResourceOnNode(TEST_NODE_A, TEST_SHARED_SP_NAME);
+        createResourceOnNode(TEST_NODE_B, TEST_SHARED_SP_NAME);
+        setRscFlags(testNodeB.getResource(testRscName), Resource.Flags.INACTIVE);
+        createResourceOnNode(TEST_NODE_D, TEST_SP_NAME);
+        createResourceOnNode(TEST_NODE_E, TEST_SP_NAME);
+
+        int nodeIdA = getDrbdNodeId(testNodeA);
+        assertThat(getDrbdNodeId(testNodeB)).isEqualTo(nodeIdA);
+        List<Integer> otherNodeIds = Arrays.asList(
+            nodeIdA,
+            getDrbdNodeId(testNodeC),
+            getDrbdNodeId(testNodeD),
+            getDrbdNodeId(testNodeE)
+        );
+        assertThat(otherNodeIds).doesNotHaveDuplicates();
+        assertThat(getDrbdNodeId(testNodeE)).isEqualTo(3);
     }
 
     @Test

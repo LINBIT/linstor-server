@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of leaving one end connecting directly until its next full sync or update
 - Controller: A new diskful resource is no longer refused for missing peer slots because of the diskless resources
   of its resource definition
+- Controller: A new DRBD resource no longer gets a node ID that another resource of the same resource definition
+  already uses when copies in a shared storage pool share a node ID, which made `drbdadm adjust` fail with
+  `conflicting use of node-id`
 
 ## [1.36.0-beta.1] - 2026-11-16
 
