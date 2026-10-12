@@ -18,7 +18,9 @@ import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
+import com.linbit.linstor.storage.data.RscLayerSuffixes;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscDfnData;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.externaltools.ExtToolsManager;
@@ -392,6 +394,31 @@ public class RscActivateApiTest extends ApiTestBase
         );
         assertThat(otherNodeIds).doesNotHaveDuplicates();
         assertThat(getDrbdNodeId(testNodeE)).isEqualTo(3);
+    }
+
+    @Test
+    public void createRscNextToSharedCopiesCountsOnePeerSlot() throws Exception
+    {
+        // node C plus the copies on node A and node B, which share one node id, are two peers for node D
+        stubSatellitePeer(mockSatelliteC, mockExtToolsMgr, new SatelliteState(), true);
+        stubSatellitePeer(mockSatelliteD, mockExtToolsMgr, new SatelliteState(), true);
+        enterScope();
+        createSatelliteNode(new NodeName(TEST_NODE_C), mockSatelliteC);
+        Node testNodeD = createSatelliteNode(new NodeName(TEST_NODE_D), mockSatelliteD);
+        leaveScope();
+
+        createResourceOnNode(TEST_NODE_C, TEST_SP_NAME);
+        enterScope();
+        DrbdRscDfnData<Resource> drbdRscDfnData = rscDfnMap.get(testRscName)
+            .getLayerData(DeviceLayerKind.DRBD, RscLayerSuffixes.SUFFIX_DATA);
+        drbdRscDfnData.setPeerSlots((short) 2);
+        leaveScope();
+        createResourceOnNode(TEST_NODE_A, TEST_SHARED_SP_NAME);
+        createResourceOnNode(TEST_NODE_B, TEST_SHARED_SP_NAME);
+        setRscFlags(testNodeB.getResource(testRscName), Resource.Flags.INACTIVE);
+        createResourceOnNode(TEST_NODE_D, TEST_SP_NAME);
+
+        assertThat(testNodeD.getResource(testRscName)).isNotNull();
     }
 
     @Test

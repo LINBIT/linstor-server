@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Satellite: Deleting the INACTIVE copy of a shared storage pool resource no longer runs `del-peer` and `forget-peer`
   for the node ID that the active copy still uses, which dropped the peers' connections to the active copy and reset
   its bitmap, and could end in a split brain while a Primary was writing
+- Controller: The peer slot check for a new resource counts the copies of a shared storage pool resource as one peer,
+  as they share one DRBD node ID
 
 ## [1.36.0-beta.1] - 2026-11-16
 

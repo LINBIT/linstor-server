@@ -91,6 +91,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -1594,17 +1595,24 @@ public class CtrlRscCrtApiHelper
 
     private void checkPeerSlotsForNewPeer(ResourceDefinition rscDfn)
     {
-        int resourceCount = 0;
+        // copies in a shared storage pool share one DRBD node ID and therefore one peer slot
+        Set<Integer> diskfulNodeIds = new HashSet<>();
         Iterator<Resource> rscIter = rscDfn.iterateResource();
         while (rscIter.hasNext())
         {
             Resource rsc = rscIter.next();
-            if (LayerUtils.hasLayer(rsc.getLayerData(), DeviceLayerKind.DRBD) &&
-                !rsc.isDrbdDiskless())
+            if (!rsc.isDrbdDiskless())
             {
-                resourceCount++;
+                for (AbsRscLayerObject<Resource> rscLayerObj : LayerUtils.getChildLayerDataByKind(
+                    rsc.getLayerData(),
+                    DeviceLayerKind.DRBD
+                ))
+                {
+                    diskfulNodeIds.add(((DrbdRscData<Resource>) rscLayerObj).getNodeId().value);
+                }
             }
         }
+        int resourceCount = diskfulNodeIds.size();
 
         rscIter = rscDfn.iterateResource();
         while (rscIter.hasNext())
