@@ -503,7 +503,8 @@ public class CtrlRscDfnTruncateApiCallHandler
             {
                 flux = ctrlRscActivateApiCallHandler.activateRsc(
                     rscToActivate.getNode().getName().displayValue,
-                    rscToActivate.getResourceDefinition().getName().displayValue
+                    rscToActivate.getResourceDefinition().getName().displayValue,
+                    false
                 );
             }
         }

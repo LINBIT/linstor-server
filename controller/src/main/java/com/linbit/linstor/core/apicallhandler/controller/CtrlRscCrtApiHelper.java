@@ -1334,7 +1334,7 @@ public class CtrlRscCrtApiHelper
         return flux;
     }
 
-    private Mono<ApiCallRc> makeRdyTimeoutApiRc(NodeName nodeName)
+    Mono<ApiCallRc> makeRdyTimeoutApiRc(NodeName nodeName)
     {
         final String msg = String.format(
             "Resource did not become ready on node '%s' within" +

@@ -9,12 +9,16 @@ import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.SharedStorPoolName;
 import com.linbit.linstor.core.identifier.StorPoolName;
+import com.linbit.linstor.core.identifier.VolumeNumber;
 import com.linbit.linstor.core.objects.FreeSpaceMgr;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
+import com.linbit.linstor.event.ObjectIdentifier;
+import com.linbit.linstor.event.common.ResourceState;
+import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
@@ -28,18 +32,23 @@ import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
 import reactor.core.publisher.Flux;
+import reactor.test.scheduler.VirtualTimeScheduler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -57,6 +66,8 @@ public class RscActivateApiTest extends ApiTestBase
 
     @Inject
     private Provider<CtrlRscActivateApiCallHandler> rscActivateApiCallHandlerProvider;
+    @Inject
+    private ResourceStateEvent resourceStateEvent;
     @Inject
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
 
@@ -133,6 +144,26 @@ public class RscActivateApiTest extends ApiTestBase
             .build();
 
         leaveScope();
+    }
+
+    private List<ApiCallRc.RcEntry> activateAndCollect(Duration advanceTime) throws Exception
+    {
+        List<ApiCallRc.RcEntry> entries = Collections.synchronizedList(new ArrayList<>());
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        CountDownLatch completed = new CountDownLatch(1);
+        rscActivateApiCallHandlerProvider.get()
+            .activateRsc(TEST_NODE_A, TEST_RSC_NAME)
+            .contextWrite(contextWrite())
+            .subscribe(
+                apiCallRc -> apiCallRc.forEach(entries::add),
+                error::set,
+                completed::countDown
+            );
+        ((VirtualTimeScheduler) scheduler).advanceTimeBy(advanceTime);
+
+        assertThat(completed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(error.get()).isNull();
+        return entries;
     }
 
     private Node createSatelliteNode(NodeName nodeName, Peer peer) throws Exception
@@ -376,6 +407,77 @@ public class RscActivateApiTest extends ApiTestBase
     }
 
     @Test
+    public void activateWaitsForResourceReady() throws Exception
+    {
+        // as after creating a resource, an activated resource is only usable once DRBD has connected to its
+        // peers again: until then it has no quorum and refuses to become Primary
+        createResourceOnNode(TEST_NODE_A, TEST_SP_NAME);
+        createResourceOnNode(TEST_NODE_B, TEST_SP_NAME);
+        setRscFlags(getRscOnNodeA(), Resource.Flags.INACTIVE);
+
+        List<ApiCallRc.RcEntry> entries = Collections.synchronizedList(new ArrayList<>());
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        CountDownLatch completed = new CountDownLatch(1);
+        rscActivateApiCallHandlerProvider.get()
+            .activateRsc(TEST_NODE_A, TEST_RSC_NAME)
+            .contextWrite(contextWrite())
+            .subscribe(
+                apiCallRc -> apiCallRc.forEach(entries::add),
+                error::set,
+                completed::countDown
+            );
+
+        assertThat(completed.await(1, TimeUnit.SECONDS))
+            .as("activation must not complete before the resource is ready")
+            .isFalse();
+        assertThat(error.get()).isNull();
+
+        // covering all possible peer node ids keeps the test independent of the node id allocation order
+        Map<Integer, Boolean> allPeersConnected = new TreeMap<>();
+        for (int nodeId = 0; nodeId < 8; nodeId++)
+        {
+            allPeersConnected.put(nodeId, true);
+        }
+        resourceStateEvent.get().triggerEvent(
+            ObjectIdentifier.resource(testNodeAName, testRscName),
+            new ResourceState(
+                true,
+                Collections.singletonMap(new VolumeNumber(0), allPeersConnected),
+                false,
+                true,
+                null,
+                null
+            )
+        );
+
+        assertThat(completed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(error.get()).isNull();
+        assertThat(entries)
+            .extracting(entry -> entry.getMessage())
+            .contains("Resource '" + TEST_RSC_NAME + "' on '" + TEST_NODE_A + "' ready");
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+    }
+
+    @Test
+    public void activateForDeletionDoesNotWaitForResourceReady() throws Exception
+    {
+        // the delete paths activate a resource only so its storage can be removed, its DRBD peers may be
+        // going away as well, so there is nothing to wait for
+        createResourceOnNode(TEST_NODE_A, TEST_SP_NAME);
+        createResourceOnNode(TEST_NODE_B, TEST_SP_NAME);
+        setRscFlags(getRscOnNodeA(), Resource.Flags.INACTIVE);
+
+        CountDownLatch completed = new CountDownLatch(1);
+        rscActivateApiCallHandlerProvider.get()
+            .activateRsc(TEST_NODE_A, TEST_RSC_NAME, false)
+            .contextWrite(contextWrite())
+            .subscribe(ignored -> { }, ignored -> { }, completed::countDown);
+
+        assertThat(completed.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+    }
+
+    @Test
     public void activateInactivePermanently() throws Exception
     {
         createResourceOnNode(TEST_NODE_A, TEST_SP_NAME);
@@ -518,6 +620,36 @@ public class RscActivateApiTest extends ApiTestBase
 
         assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
         assertThat(testNodeB.getResource(testRscName).getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
+    public void activateWhileNodeOfflineDoesNotWaitForResourceReady() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SP_NAME);
+        createResourceOnNode(TEST_NODE_B, TEST_SP_NAME);
+        setRscFlags(getRscOnNodeA(), Resource.Flags.INACTIVE);
+        setSatelliteOnline(mockSatelliteA, false);
+
+        List<ApiCallRc.RcEntry> entries = activateAndCollect(Duration.ZERO);
+
+        assertThat(entries).noneMatch(ApiCallRc.RcEntry::isError);
+        assertThat(getRscOnNodeA().getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+    }
+
+    @Test
+    public void activateWithoutStateStreamOnlyWarns() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A, TEST_SP_NAME);
+        createResourceOnNode(TEST_NODE_B, TEST_SP_NAME);
+        setRscFlags(getRscOnNodeA(), Resource.Flags.INACTIVE);
+
+        // past the 5 s the event waiter gives the state stream to appear, before the 15 s ready timeout
+        List<ApiCallRc.RcEntry> entries = activateAndCollect(Duration.ofSeconds(6));
+
+        assertThat(entries).noneMatch(ApiCallRc.RcEntry::isError);
+        assertThat(entries)
+            .extracting(entry -> entry.getMessage())
+            .anyMatch(message -> message.startsWith("Resource did not become ready on node '" + TEST_NODE_A + "'"));
     }
 
     @Test

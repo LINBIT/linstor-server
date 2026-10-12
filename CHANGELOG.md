@@ -65,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that were already deleted / undeployed previously
 - Satellite: Undeploying a file at a non-whitelisted path no longer deletes the file if it exists but fails instead
 - Controller: A resource in a shared storage pool is no longer deactivated or moved away while its node is offline
+- Controller: Activating a resource now waits until DRBD is connected, so a client that opens the device right after
+  make-available no longer gets "Read-only file system"
 
 ## [1.36.0-beta.1] - 2026-11-16
 

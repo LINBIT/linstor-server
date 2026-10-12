@@ -573,7 +573,8 @@ public class CtrlRscDeleteApiCallHandler implements CtrlSatelliteConnectionListe
             {
                 ret = ctrlRscActivateApiCallHandler.activateRsc(
                     rsc.getNode().getName().displayValue,
-                    rsc.getResourceDefinition().getName().displayValue
+                    rsc.getResourceDefinition().getName().displayValue,
+                    false
                 );
             }
         }

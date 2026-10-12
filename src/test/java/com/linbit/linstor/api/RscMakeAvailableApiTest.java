@@ -27,6 +27,9 @@ import com.linbit.linstor.core.objects.SnapshotVolumeDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.core.objects.VolumeDefinition;
+import com.linbit.linstor.event.ObjectIdentifier;
+import com.linbit.linstor.event.common.ResourceState;
+import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.layer.LayerPayload;
 import com.linbit.linstor.layer.LayerPayload.DrbdRscDfnPayload;
 import com.linbit.linstor.netcom.Peer;
@@ -74,6 +77,8 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     private Provider<CtrlRscMakeAvailableApiCallHandler> rscMakeAvailableApiCallHandlerProvider;
     @Inject
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
+    @Inject
+    private ResourceStateEvent resourceStateEvent;
     @Inject
     private SnapshotDefinitionControllerFactory snapshotDefinitionFactory;
     @Inject
@@ -926,6 +931,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
 
         setInUse(satelliteState, Boolean.TRUE);
 
+        triggerResourceReady(testNode2Name);
         evaluateTest(
             new MakeAvailableCall()
                 .setNodeName(testNode2Name.displayValue)
@@ -1133,6 +1139,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
 
         setInUse(satelliteState, Boolean.FALSE);
 
+        triggerResourceReady(testNode2Name);
         evaluateTest(
             new MakeAvailableCall()
                 .setNodeName(testNode2Name.displayValue)
@@ -1564,6 +1571,30 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         return rscDfnMap.get(new ResourceName(SHARED_RSC_NAME)).getProps().getProp(
             InternalApiConsts.KEY_LIVE_MIGRATE_SHARED_TARGET_NODE,
             InternalApiConsts.NAMESPC_LIVE_MIGRATE
+        );
+    }
+
+    /**
+     * Reports the resource on the given node as connected to all peers. The event stream replays its last value,
+     * so the ready wait after an activation completes right away instead of running into its timeout.
+     */
+    private void triggerResourceReady(NodeName nodeName) throws Exception
+    {
+        Map<Integer, Boolean> allPeersConnected = new TreeMap<>();
+        for (int nodeId = 0; nodeId < 8; nodeId++)
+        {
+            allPeersConnected.put(nodeId, true);
+        }
+        resourceStateEvent.get().triggerEvent(
+            ObjectIdentifier.resource(nodeName, testRscName),
+            new ResourceState(
+                true,
+                Collections.singletonMap(new VolumeNumber(0), allPeersConnected),
+                false,
+                true,
+                null,
+                null
+            )
         );
     }
 

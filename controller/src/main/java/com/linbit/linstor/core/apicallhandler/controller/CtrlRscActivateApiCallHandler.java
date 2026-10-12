@@ -14,12 +14,14 @@ import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
 import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.apicallhandler.response.ResponseConverter;
+import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.Flags;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.dbdrivers.DatabaseException;
+import com.linbit.linstor.event.EventStreamTimeoutException;
 import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.netcom.Peer;
@@ -36,6 +38,7 @@ import com.linbit.locks.LockGuardFactory.LockType;
 import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.makeRscContext;
 
 import jakarta.inject.Inject;
+import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 
 import java.util.Collection;
@@ -58,6 +61,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
     private final SharedResourceManager sharedRscMgr;
     private final CtrlRscLayerDataFactory ctrlRscLayerDataFactory;
     private final CtrlSnapshotCrtHelper ctrlSnapCrtHelper;
+    private final Provider<CtrlRscCrtApiHelper> ctrlRscCrtApiHelperProvider;
 
     @Inject
     public CtrlRscActivateApiCallHandler(
@@ -70,7 +74,8 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
         SharedResourceManager sharedRscMgrRef,
         CtrlRscLayerDataFactory ctrlRscLayerDataFactoryRef,
         ErrorReporter errorReporterRef,
-        CtrlSnapshotCrtHelper ctrlSnapCrtHelperRef
+        CtrlSnapshotCrtHelper ctrlSnapCrtHelperRef,
+        Provider<CtrlRscCrtApiHelper> ctrlRscCrtApiHelperProviderRef
     )
     {
         sharedRscMgr = sharedRscMgrRef;
@@ -83,11 +88,28 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
         ctrlRscLayerDataFactory = ctrlRscLayerDataFactoryRef;
         errorReporter = errorReporterRef;
         ctrlSnapCrtHelper = ctrlSnapCrtHelperRef;
+        ctrlRscCrtApiHelperProvider = ctrlRscCrtApiHelperProviderRef;
     }
 
+    /**
+     * Activates the given resource and waits until it is ready, see {@link #activateRsc(String, String, boolean)}.
+     */
     public Flux<ApiCallRc> activateRsc(String nodeNameRef, String rscNameRef)
     {
-        return setResourceActiveState(nodeNameRef, rscNameRef, true, true);
+        return activateRsc(nodeNameRef, rscNameRef, true);
+    }
+
+    /**
+     * Activates the given resource.
+     *
+     * @param waitForReadyRef whether the returned flux waits until the resource is ready, as after creating a
+     *     resource. Callers that only activate the resource to delete it next pass false, since its DRBD peers
+     *     may be on their way out as well. As after creating a resource, a resource that does not get ready in
+     *     time only adds a warning to the returned flux. There is no wait while the node is offline.
+     */
+    public Flux<ApiCallRc> activateRsc(String nodeNameRef, String rscNameRef, boolean waitForReadyRef)
+    {
+        return setResourceActiveState(nodeNameRef, rscNameRef, true, true, waitForReadyRef);
     }
 
     /**
@@ -98,7 +120,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
      */
     public Flux<ApiCallRc> deactivateRsc(String nodeNameRef, String rscNameRef)
     {
-        return setResourceActiveState(nodeNameRef, rscNameRef, false, true);
+        return setResourceActiveState(nodeNameRef, rscNameRef, false, true, false);
     }
 
     @Override
@@ -148,14 +170,15 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
      */
     public Flux<ApiCallRc> deactivateNewRsc(String nodeNameRef, String rscNameRef)
     {
-        return setResourceActiveState(nodeNameRef, rscNameRef, false, false);
+        return setResourceActiveState(nodeNameRef, rscNameRef, false, false, false);
     }
 
     private Flux<ApiCallRc> setResourceActiveState(
         String nodeNameStr,
         String rscNameStr,
         boolean active,
-        boolean requireConfirmableDeactivation
+        boolean requireConfirmableDeactivation,
+        boolean waitForReady
     )
     {
         ResponseContext context = makeRscContext(
@@ -173,6 +196,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
                     rscNameStr,
                     active,
                     requireConfirmableDeactivation,
+                    waitForReady,
                     context
                 )
             )
@@ -184,6 +208,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
         String rscNameStrRef,
         boolean activate,
         boolean requireConfirmableDeactivation,
+        boolean waitForReady,
         ResponseContext contextRef
     )
     {
@@ -234,7 +259,8 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
                             ).concatWith(
                                 completeActivation(
                                     rsc.getNode().getName().displayValue,
-                                    rsc.getResourceDefinition().getName().displayValue
+                                    rsc.getResourceDefinition().getName().displayValue,
+                                    waitForReady
                                 )
                             )
                         )
@@ -376,7 +402,7 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
         }
     }
 
-    private Flux<ApiCallRc> completeActivation(String nodeName, String rscName)
+    private Flux<ApiCallRc> completeActivation(String nodeName, String rscName, boolean waitForReady)
     {
         ResponseContext context = makeRscContext(
             ApiOperation.makeModifyOperation(),
@@ -389,19 +415,24 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
                 "Completing activation of resource",
                 createLockGuard(),
                 () -> completeActivationInTransaction(
+                    context,
                     nodeName,
-                    rscName
+                    rscName,
+                    waitForReady
                 )
             )
             .transform(responses -> responseConverter.reportingExceptions(context, responses));
     }
 
     private Flux<ApiCallRc> completeActivationInTransaction(
+        ResponseContext context,
         String nodeNameRef,
-        String rscNameRef
+        String rscNameRef,
+        boolean waitForReady
     )
     {
         Resource rsc = ctrlApiDataLoader.loadRsc(nodeNameRef, rscNameRef);
+        NodeName nodeName = rsc.getNode().getName();
         unsetFlag(rsc, Resource.Flags.REACTIVATE);
         ctrlTransactionHelper.commit();
 
@@ -414,6 +445,22 @@ public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionLis
                 "Resource activated on {0}",
                 "Resource activated on {0}"
             )
+        ).concatWith(
+            // as after creating a resource: until DRBD has connected to its peers, it has no quorum and
+            // refuses to become Primary, so a client opening the device right away would fail
+            waitForReady && isNodeOnline(rsc.getNode()) ?
+                Flux.from(
+                    ctrlRscCrtApiHelperProvider.get().waitResourcesReady(
+                        context,
+                        rsc.getResourceDefinition(),
+                        Collections.singleton(rsc)
+                    )
+                )
+                    .onErrorResume(
+                        EventStreamTimeoutException.class,
+                        ignored -> ctrlRscCrtApiHelperProvider.get().makeRdyTimeoutApiRc(nodeName)
+                    ) :
+                Flux.empty()
         );
     }
 
