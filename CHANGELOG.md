@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   node-id, which made drbdadm adjust fail on both nodes
 - DRBD Proxy: Automatically enabling DRBD Proxy on an existing resource connection now updates both satellites,
   instead of leaving one end connecting directly until its next full sync or update
+- Controller: A new diskful resource is no longer refused for missing peer slots because of the diskless resources
+  of its resource definition
 
 ## [1.36.0-beta.1] - 2026-11-16
 

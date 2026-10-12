@@ -1171,24 +1171,26 @@ public class RscDrbdLayerHelper extends
     }
 
     /**
-     * Checks all existing DrbdRscData if their local peerSlot is at least 1 larger than the number of diskful
-     * resources in order to add yet another diskful peer
+     * Checks all existing DrbdRscData if their local peerSlot is at least the number of diskful resources, counted
+     * once per node ID, in order to add yet another diskful peer
      */
     private void checkIfPeersHaveEnoughPeerSlots(DrbdRscDfnData<Resource> drbdRscDfnDataRef)
     {
         TreeMap<Short, Set<NodeName>> peerSlots = new TreeMap<>();
         // we have not yet created the new DrbdRscData, so all currently existing diskful resources count
         // as peers. not -1 !
-        short diskfulCount = 0;
+        // copies in a shared storage pool share one node ID and therefore one peer slot
+        Set<Integer> diskfulNodeIds = new HashSet<>();
         for (DrbdRscData<Resource> drbdRscData : drbdRscDfnDataRef.getDrbdRscDataList())
         {
             peerSlots.computeIfAbsent(drbdRscData.getPeerSlots(), ignore -> new TreeSet<>())
                 .add(drbdRscData.getNodeName());
-            if (drbdRscData.isDiskless())
+            if (!drbdRscData.isDiskless())
             {
-                diskfulCount++;
+                diskfulNodeIds.add(drbdRscData.getNodeId().value);
             }
         }
+        short diskfulCount = (short) diskfulNodeIds.size();
 
         // drop all entries with a key larger than diskfulCount
         peerSlots.tailMap(diskfulCount).clear();
