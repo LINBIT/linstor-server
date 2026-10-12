@@ -450,6 +450,32 @@ public class DrbdLayer implements DeviceLayer
         return isSomePeerPrimary;
     }
 
+    /**
+     * Copies of the same data in a shared storage pool share one DRBD node ID. When one of them is deleted, the
+     * node ID still belongs to the other copies, so del-peer would drop the connection to the copy that is active
+     * and forget-peer would reset its bitmap.
+     *
+     * @param deletedRscData the peer resource that is being deleted
+     *
+     * @return true if another resource of the same resource definition, that is not being deleted, has the same
+     *     node ID
+     */
+    private boolean isNodeIdStillInUse(DrbdRscData<Resource> deletedRscData)
+    {
+        boolean inUse = false;
+        for (DrbdRscData<Resource> rscData : deletedRscData.getRscDfnLayerObject().getDrbdRscDataList())
+        {
+            if (!rscData.equals(deletedRscData) &&
+                rscData.getNodeId().equals(deletedRscData.getNodeId()) &&
+                rscData.getAbsResource().getStateFlags().isUnset(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE))
+            {
+                inUse = true;
+                break;
+            }
+        }
+        return inUse;
+    }
+
     private boolean shouldDrbdDeviceBeDeleted(DrbdRscData<Resource> drbdRscData)
     {
         boolean ret = drbdRscData.getRscDfnLayerObject().isDown();
@@ -773,7 +799,8 @@ public class DrbdLayer implements DeviceLayer
                     StateFlags<Flags> otherRscFlags = otherRsc.getAbsResource().getStateFlags();
                     if (!otherRsc.equals(drbdRscData) && // skip local rsc
                         /* also call forget-peer for diskless-peers */
-                        otherRscFlags.isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE))
+                        otherRscFlags.isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE) &&
+                        !isNodeIdStillInUse(otherRsc))
                     {
                         /*
                          * If a peer is getting deleted, we issue a forget-peer (which requires

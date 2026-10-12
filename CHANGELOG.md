@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: A new DRBD resource no longer gets a node ID that another resource of the same resource definition
   already uses when copies in a shared storage pool share a node ID, which made `drbdadm adjust` fail with
   `conflicting use of node-id`
+- Satellite: Deleting the INACTIVE copy of a shared storage pool resource no longer runs `del-peer` and `forget-peer`
+  for the node ID that the active copy still uses, which dropped the peers' connections to the active copy and reset
+  its bitmap, and could end in a split brain while a Primary was writing
 
 ## [1.36.0-beta.1] - 2026-11-16
 
