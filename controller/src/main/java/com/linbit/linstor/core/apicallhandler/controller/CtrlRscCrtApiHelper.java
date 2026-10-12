@@ -46,6 +46,7 @@ import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.objects.VolumeDefinition;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.event.EventStreamClosedException;
+import com.linbit.linstor.event.EventStreamTimeoutException;
 import com.linbit.linstor.event.EventWaiter;
 import com.linbit.linstor.event.ObjectIdentifier;
 import com.linbit.linstor.event.common.ResourceStateEvent;
@@ -54,10 +55,12 @@ import com.linbit.linstor.layer.LayerPayload.DrbdRscPayload;
 import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.layer.storage.BlockSizeConsts;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.InvalidValueException;
 import com.linbit.linstor.propscon.Props;
+import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.stateflags.FlagsHelper;
 import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.StorageConstants;
@@ -76,6 +79,7 @@ import com.linbit.linstor.utils.layer.DrbdLayerUtils;
 import com.linbit.linstor.utils.layer.LayerKindUtils;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
+import com.linbit.locks.LockGuard;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
@@ -1103,6 +1107,16 @@ public class CtrlRscCrtApiHelper
      */
     public static Map<Resource, Integer> getOnlineNodeIds(ResourceDefinition rscDfn)
     {
+        return getDiskfulDrbdNodeIds(rscDfn, true);
+    }
+
+    /**
+     * @param onlineOnly whether to leave out the resources whose satellite is not connected to the controller
+     *
+     * @return the DRBD node ids of the active diskful DRBD resources of the given resource definition
+     */
+    private static Map<Resource, Integer> getDiskfulDrbdNodeIds(ResourceDefinition rscDfn, boolean onlineOnly)
+    {
         Map<Resource, Integer> onlineNodeIds = new HashMap<>();
         // deployedResources only contains the resources that were just created in the current API call, not the
         // already existing ones
@@ -1113,11 +1127,11 @@ public class CtrlRscCrtApiHelper
 
             /*
              * do NOT wait for resources that are
-             * * not online
+             * * not online, if onlineOnly is set
              * * diskless DRBD
              * * not an active DRBD (i.e. nvme target, inactive, etc...)
              */
-            if (rsc.getNode().getPeer().getConnectionStatus().equals(ConnectionStatus.ONLINE) &&
+            if ((!onlineOnly || rsc.getNode().getPeer().getConnectionStatus().equals(ConnectionStatus.ONLINE)) &&
                 !rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS) &&
                 containsDrbdLayerData(rsc))
             {
@@ -1212,6 +1226,168 @@ public class CtrlRscCrtApiHelper
             readyResponses = Flux.merge(resourceReadyResponses);
         }
         return readyResponses;
+    }
+
+    /**
+     * Waits until the given live migration target has access to UpToDate data and is connected to the diskful
+     * peers the migration source is connected to, like {@link #waitResourcesReady}, but treats every other outcome
+     * as an error, since the caller promotes the target right after the call returns. When the source demotes,
+     * DRBD outdates the copies the source is connected to and the target is not. A copy the source is not
+     * connected to cannot be affected by the migration, so the target does not have to reach it either. Whether
+     * the satellite of such a peer is online does not matter, as the source and the target report their own
+     * connections to it. If the source's satellite reported no connections, every diskful peer with an online
+     * satellite is expected. See {@link #getMigrationTargetExpectedPeers}.
+     *
+     * @param rsc the migration target to wait for
+     * @param srcRsc the migration source, whose satellite state decides which diskful peers are expected
+     * @param timeout how long to wait for the resource to become ready
+     *
+     * @return nothing once the resource is ready
+     *
+     * @throws ApiRcException with {@link ApiConsts#FAIL_NOT_CONNECTED}, emitted by the returned Mono, if the
+     *     resource is not ready within the timeout, its node reports no state for it, or its satellite
+     *     disconnects or closes the state stream while waiting
+     */
+    public Mono<ApiCallRc> waitMigrationTargetConnected(Resource rsc, Resource srcRsc, Duration timeout)
+    {
+        ResourceName rscName = rsc.getResourceDefinition().getName();
+        NodeName nodeName = rsc.getNode().getName();
+        Map<Resource, Integer> expectedPeerNodeIds = getMigrationTargetExpectedPeers(srcRsc, rsc);
+        String expectedPeerNames = expectedPeerNodeIds.keySet().stream()
+            .map(peerRsc -> "'" + peerRsc.getNode().getName().displayValue + "'")
+            .sorted()
+            .collect(Collectors.joining(", "));
+        return eventWaiter
+            .waitForStream(resourceStateEvent.get(), ObjectIdentifier.resource(nodeName, rscName))
+            .skipUntil(rscState -> rscState.isReady(expectedPeerNodeIds.values()))
+            .timeout(timeout)
+            .next()
+            // ready adds no message: the create path already reported the resource ready or not
+            .flatMap(ignored -> Mono.<ApiCallRc>empty())
+            .onErrorMap(
+                PeerNotConnectedException.class,
+                ignored -> makeNotConnectedException(
+                    String.format(
+                        "The satellite on node '%s' disconnected, so it is unknown whether resource '%s' is " +
+                            "connected to its diskful peers",
+                        nodeName,
+                        rscName
+                    )
+                )
+            )
+            .onErrorMap(
+                EventStreamClosedException.class,
+                ignored -> makeNotConnectedException(
+                    String.format(
+                        "Node '%s' stopped reporting the state of resource '%s', so it is unknown whether the " +
+                            "resource is connected to its diskful peers",
+                        nodeName,
+                        rscName
+                    )
+                )
+            )
+            .onErrorMap(
+                TimeoutException.class,
+                ignored -> makeNotConnectedException(
+                    String.format(
+                        "Resource '%s' on node '%s' is not connected to all diskful peers of the migration " +
+                            "source after %d seconds. Expected peers: %s",
+                        rscName,
+                        nodeName,
+                        timeout.toSeconds(),
+                        expectedPeerNames.isEmpty() ? "none" : expectedPeerNames
+                    )
+                )
+            )
+            .onErrorMap(
+                EventStreamTimeoutException.class,
+                ignored -> makeNotConnectedException(
+                    String.format(
+                        "Node '%s' reports no state for resource '%s', so it is unknown whether the resource is " +
+                            "connected to its diskful peers",
+                        nodeName,
+                        rscName
+                    )
+                )
+            );
+    }
+
+    /**
+     * Returns the diskful peers a live migration target has to be connected to, with their DRBD node ids: the
+     * source, if it is diskful, and the diskful peers the source is connected to, whether their satellite is online
+     * or not. If the source's satellite reported no connections, every diskful peer with an online satellite. Peers
+     * that are being deleted are left out, as they never connect again.
+     *
+     * @param srcRsc the migration source, whose satellite state decides which diskful peers are expected
+     * @param tgtRsc the migration target, or null if it does not exist yet
+     */
+    public static Map<Resource, Integer> getMigrationTargetExpectedPeers(Resource srcRsc, @Nullable Resource tgtRsc)
+    {
+        @Nullable Set<Integer> srcConnectedNodeIds = getConnectedNodeIds(srcRsc);
+        Map<Resource, Integer> expectedPeerNodeIds = new HashMap<>(
+            getDiskfulDrbdNodeIds(srcRsc.getResourceDefinition(), srcConnectedNodeIds == null)
+        );
+        if (tgtRsc != null)
+        {
+            expectedPeerNodeIds.remove(tgtRsc);
+        }
+        expectedPeerNodeIds.entrySet().removeIf(
+            entry -> entry.getKey().getStateFlags().isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE) ||
+                (srcConnectedNodeIds != null && !entry.getKey().equals(srcRsc) &&
+                    !srcConnectedNodeIds.contains(entry.getValue()))
+        );
+        return expectedPeerNodeIds;
+    }
+
+    /**
+     * @return the DRBD node ids of the peers the given resource is connected to on all of its volumes, according
+     *     to the last state its satellite reported, or null if the satellite reported no connections at all
+     */
+    private static @Nullable Set<Integer> getConnectedNodeIds(Resource rsc)
+    {
+        @Nullable Set<Integer> connectedNodeIds = null;
+        @Nullable Peer peer = rsc.getNode().getPeer();
+        if (peer != null)
+        {
+            try (LockGuard ignored = LockGuard.createLocked(peer.getSatelliteStateLock().readLock()))
+            {
+                @Nullable Map<VolumeNumber, Map<Integer, Boolean>> peersConnected = peer.getSatelliteState()
+                    .getFromResource(rsc.getResourceDefinition().getName(), SatelliteResourceState::getPeersConnected);
+                if (peersConnected != null)
+                {
+                    for (Map<Integer, Boolean> vlmPeersConnected : peersConnected.values())
+                    {
+                        Set<Integer> vlmConnectedNodeIds = new HashSet<>();
+                        for (Map.Entry<Integer, Boolean> entry : vlmPeersConnected.entrySet())
+                        {
+                            if (Boolean.TRUE.equals(entry.getValue()))
+                            {
+                                vlmConnectedNodeIds.add(entry.getKey());
+                            }
+                        }
+                        if (connectedNodeIds == null)
+                        {
+                            connectedNodeIds = vlmConnectedNodeIds;
+                        }
+                        else
+                        {
+                            connectedNodeIds.retainAll(vlmConnectedNodeIds);
+                        }
+                    }
+                }
+            }
+        }
+        return connectedNodeIds;
+    }
+
+    private static ApiRcException makeNotConnectedException(String message)
+    {
+        return new ApiRcException(
+            ApiCallRcImpl.entryBuilder(ApiConsts.FAIL_NOT_CONNECTED, message)
+                .setCorrection("Check the DRBD connections of the resource on that node")
+                .setSkipErrorReport(true)
+                .build()
+        );
     }
 
     /**

@@ -665,6 +665,31 @@ public class CtrlRscLiveMigrateHelper
         return inUse != null && inUse;
     }
 
+    /**
+     * Checks the markers again in the transaction that sets the props, since a concurrent call for another target
+     * can have prepared its migration after {@link #findMigrationSource} ran.
+     *
+     * @return whether this source/target pair is already prepared, so the caller re-applies it
+     *
+     * @throws ApiRcException {@link ApiConsts#FAIL_EXISTS_LIVE_MIGRATE} if another migration is prepared
+     */
+    public boolean ensureNoOtherMigrationPrepared(
+        ResourceDefinition rscDfn,
+        String srcNodeNameRef,
+        String tgtNodeNameRef
+    )
+    {
+        @Nullable String markerSrc = getMarker(rscDfn, InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE);
+        @Nullable String markerTgt = getMarker(rscDfn, InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE);
+        boolean samePair = markerSrc != null && markerTgt != null &&
+            equalsNodeName(markerSrc, srcNodeNameRef) && equalsNodeName(markerTgt, tgtNodeNameRef);
+        if (markerSrc != null && markerTgt != null && !samePair)
+        {
+            throw failConflictingMigration(rscDfn, markerSrc, markerTgt);
+        }
+        return samePair;
+    }
+
     private ApiRcException failConflictingMigration(
         ResourceDefinition rscDfn,
         String markerSrc,

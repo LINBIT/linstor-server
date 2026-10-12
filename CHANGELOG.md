@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   30s after an abrupt shutdown (like a power-outage).
 - REST: errors of the clone, external file status and drbd-reactorctl endpoints are now returned as a list of
   ApiCallRc, like on all other endpoints
+- make-available with auto_manage_dual_primary now waits up to 60 seconds until the live migration target is connected
+  to the source's diskful peers, and fails otherwise
 
 ### Fixed
 

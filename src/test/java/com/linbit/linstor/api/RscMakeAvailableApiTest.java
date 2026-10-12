@@ -27,12 +27,15 @@ import com.linbit.linstor.core.objects.SnapshotVolumeDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.core.objects.VolumeDefinition;
+import com.linbit.linstor.event.EventStreamClosedException;
+import com.linbit.linstor.event.EventWaiter;
 import com.linbit.linstor.event.ObjectIdentifier;
 import com.linbit.linstor.event.common.ResourceState;
 import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.layer.LayerPayload;
 import com.linbit.linstor.layer.LayerPayload.DrbdRscDfnPayload;
 import com.linbit.linstor.netcom.Peer;
+import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
 import com.linbit.linstor.storage.interfaces.layers.drbd.DrbdRscDfnObject.TransportType;
@@ -43,12 +46,14 @@ import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.After;
@@ -56,7 +61,9 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
 import org.mockito.Mockito;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.test.scheduler.VirtualTimeScheduler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -72,6 +79,14 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     private static final String SITE_SP_NAME = "SitePool";
     private static final String SITE_A_SPACE_NAME = "SiteA";
     private static final String SITE_B_SPACE_NAME = "SiteB";
+    private static final ResourceState NOT_CONNECTED_STATE = new ResourceState(
+        false,
+        Collections.emptyMap(),
+        false,
+        false,
+        null,
+        null
+    );
 
     @Inject
     private Provider<CtrlRscMakeAvailableApiCallHandler> rscMakeAvailableApiCallHandlerProvider;
@@ -87,6 +102,12 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     @Bind
     @Mock
     protected FreeCapacityFetcher freeCapacityFetcher;
+
+    // no mocked satellite reports a resource state, so the waits for a ready resource would only end at their
+    // timeout; an empty stream lets them complete at once
+    @Bind
+    @Mock
+    protected EventWaiter eventWaiter;
 
     @Mock
     protected Peer mockSatellite;
@@ -136,6 +157,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
 
         Mockito.when(freeCapacityFetcher.fetchThinFreeCapacities(any()))
             .thenReturn(Mono.just(Collections.emptyMap()));
+        Mockito.when(eventWaiter.waitForStream(any(), any())).thenReturn(Flux.empty());
 
         satelliteState = new SatelliteState();
         satelliteState2 = new SatelliteState();
@@ -1390,13 +1412,11 @@ public class RscMakeAvailableApiTest extends ApiTestBase
 
         setInUse(satelliteState, Boolean.TRUE);
 
-        evaluateTest(
-            new MakeAvailableCall()
-                .setNodeName(testNode2Name.displayValue)
-                .setAutoManageDualPrimary(true),
-            false
-        );
+        // nothing is prepared, so there is no connection to wait for
+        List<ApiCallRc> responses = makeAvailable(testNode2Name, Flux.never(), true);
 
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        Mockito.verify(eventWaiter, Mockito.never()).waitForStream(any(), any());
         assertThat(testRscDfn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS))
             .isNull();
         assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
@@ -1436,6 +1456,56 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     }
 
     @Test
+    public void makeAvailableDualPrimaryConflictingMigrationPreparedWhileCreatingTarget() throws Exception
+    {
+        // a concurrent call for another target prepares its migration after this call found the source
+        addStorPool();
+        createResourceOnNode();
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createStorPool(node3, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        setInUse(satelliteState, Boolean.TRUE);
+        Mockito.doReturn(
+            Mono.defer(
+                () ->
+                {
+                    try
+                    {
+                        enterScope();
+                        testRscDfn.getProps().setProp(
+                            InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE,
+                            testNodeName.displayValue,
+                            InternalApiConsts.NAMESPC_LIVE_MIGRATE
+                        );
+                        testRscDfn.getProps().setProp(
+                            InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE,
+                            testNode2Name.displayValue,
+                            InternalApiConsts.NAMESPC_LIVE_MIGRATE
+                        );
+                        commitAndCleanUp(true);
+                    }
+                    catch (Exception exc)
+                    {
+                        throw new RuntimeException(exc);
+                    }
+                    return Mono.just(Collections.emptyMap());
+                }
+            )
+        ).when(freeCapacityFetcher).fetchThinFreeCapacities(any());
+
+        List<ApiCallRc> responses = makeAvailable(testNode3Name, Flux.never(), true);
+
+        assertThat(responses).anySatisfy(
+            rc -> assertThat(rc).anySatisfy(
+                entry -> assertThat(entry.getReturnCode())
+                    .isEqualTo(ApiConsts.FAIL_EXISTS_LIVE_MIGRATE | ApiConsts.MASK_RSC | ApiConsts.MASK_CRT)
+            )
+        );
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node3))).isNull();
+    }
+
+    @Test
     public void makeAvailableDualPrimaryMultipleInUse() throws Exception
     {
         addStorPool();
@@ -1455,9 +1525,447 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         );
     }
 
+    @Test
+    public void makeAvailableDualPrimaryIgnoresPeerBeingDeleted() throws Exception
+    {
+        // a diskful peer that is being deleted never connects again, so expecting it would fail a target that is
+        // connected to all its remaining peers
+        Node node2 = createLiveMigrationTargetWithDiskfulPeer();
+        enterScope();
+        node2.getResource(testRscName).getStateFlags().enableFlags(Resource.Flags.DELETE);
+        commitAndCleanUp(true);
+        setPeersConnected(satelliteState, peersConnectedExcept(null));
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedExcept(node2))).concatWith(Flux.never()),
+            true
+        );
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryIgnoresPeerNotConnectedToSource() throws Exception
+    {
+        // the source already runs without the second copy, so the migration cannot change anything for it
+        Node node2 = createLiveMigrationTargetWithDiskfulPeer();
+        setPeersConnected(satelliteState, peersConnectedExcept(node2));
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedExcept(node2))).concatWith(Flux.never()),
+            true
+        );
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryWaitsForPeerConnectedToSource() throws Exception
+    {
+        // the source demoting would outdate the second copy while the target cannot reach it
+        Node node2 = createLiveMigrationTargetWithDiskfulPeer();
+        setPeersConnected(satelliteState, peersConnectedExcept(null));
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedExcept(node2))).concatWith(Flux.never()),
+            true
+        );
+
+        assertNotConnected(responses);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryWaitsForPeerWithOfflineSatellite() throws Exception
+    {
+        // the source and the target report their own connections to a peer, whether its satellite is online or not
+        Node node2 = createLiveMigrationTargetWithDiskfulPeer();
+        setPeersConnected(satelliteState, peersConnectedExcept(null));
+        Map<VolumeNumber, Map<Integer, Boolean>> tgtPeersConnected = peersConnectedExcept(node2);
+        setSatelliteOnline(mockSatellite2, false);
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(tgtPeersConnected)).concatWith(Flux.never()),
+            true
+        );
+
+        assertNotConnected(responses);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryExistingTargetConnectsToPeerWithOfflineSatellite() throws Exception
+    {
+        // the offline peer may have configured the existing target before its satellite went offline
+        createLiveMigrationTargetWithDiskfulPeer();
+        setPeersConnected(satelliteState, peersConnectedExcept(null));
+        Map<VolumeNumber, Map<Integer, Boolean>> tgtPeersConnected = peersConnectedExcept(null);
+        setSatelliteOnline(mockSatellite2, false);
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(tgtPeersConnected)).concatWith(Flux.never()),
+            true
+        );
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryNewTargetRefusedWhilePeerSatelliteOffline() throws Exception
+    {
+        // the offline peer cannot configure a new target, so waiting for the connection could never succeed
+        addStorPool();
+        createResourceOnNode();
+        Node node2 = createSecondNode();
+        createStorPool(node2, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(testNode2Name, 0L, testStorPoolName);
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createStorPool(node3, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        setInUse(satelliteState, Boolean.TRUE);
+        setPeersConnected(satelliteState, peersConnectedExcept(null));
+        setSatelliteOnline(mockSatellite2, false);
+
+        List<ApiCallRc> responses = makeAvailable(testNode3Name, Flux.never(), true);
+
+        assertNotConnected(responses);
+        assertThat(responses).anySatisfy(
+            rc -> assertThat(rc).anySatisfy(
+                entry -> assertThat(entry.getCorrection()).contains(testNode2Name.displayValue)
+            )
+        );
+        Mockito.verify(eventWaiter, Mockito.never()).waitForStream(any(), any());
+        assertThat(node3.getResource(testRscName)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryWaitsForAllPeersIfSourceConnectionsUnknown() throws Exception
+    {
+        Node node2 = createLiveMigrationTargetWithDiskfulPeer();
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedExcept(node2))).concatWith(Flux.never()),
+            true
+        );
+
+        assertNotConnected(responses);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryFailedActivationPreparesNothing() throws Exception
+    {
+        // a target that could not be made available must not leave two Primaries allowed
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, true);
+        setInUse(satelliteState, Boolean.TRUE);
+        Mockito.when(mockSatellite2.apiCall(Mockito.anyString(), any())).thenReturn(
+            Flux.error(new ApiRcException(ApiCallRcImpl.simpleEntry(ApiConsts.FAIL_UNKNOWN_ERROR, "test")))
+        );
+
+        List<ApiCallRc> responses = makeAvailable(testNode2Name, Flux.empty(), true);
+
+        assertThat(responses).anySatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node2))).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryKeepsPropsOfOtherMigrationWhenNotConnected() throws Exception
+    {
+        // while this call waits, its preparation is reverted and a migration to another node prepared
+        Node node2 = createLiveMigrationTarget();
+        Flux<ResourceState> otherMigrationPrepared = Flux.defer(
+            () ->
+            {
+                try
+                {
+                    enterScope();
+                    testRscDfn.getProps().setProp(
+                        InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE,
+                        testNode3Name.displayValue,
+                        InternalApiConsts.NAMESPC_LIVE_MIGRATE
+                    );
+                    commitAndCleanUp(true);
+                }
+                catch (Exception exc)
+                {
+                    throw new RuntimeException(exc);
+                }
+                return Flux.never();
+            }
+        );
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode2Name,
+            Flux.just(NOT_CONNECTED_STATE).concatWith(otherMigrationPrepared),
+            true
+        );
+
+        assertNotConnected(responses);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node2))).isEqualTo("yes");
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryFailsWhenNotConnected() throws Exception
+    {
+        Node node2 = createLiveMigrationTarget();
+
+        List<ApiCallRc> responses = makeAvailableNeverConnected(true);
+
+        assertNotConnected(responses);
+        // a failed call must not leave two Primaries allowed
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_CONNS)).isNull();
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node2))).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryReapplyKeepsPropsWhenNotConnected() throws Exception
+    {
+        // the target of an already prepared migration may be Primary, so a failed re-apply must not revert
+        Node node2 = createLiveMigrationTarget();
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        List<ApiCallRc> responses = makeAvailableNeverConnected(true);
+
+        assertNotConnected(responses);
+        assertThat(responses).anySatisfy(
+            rc -> assertThat(rc).anySatisfy(
+                entry -> assertThat(entry.getCorrection()).contains(
+                    "unmake-available " + testNode2Name.displayValue + " " + testRscName.displayValue
+                )
+            )
+        );
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node2))).isEqualTo("yes");
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryFailsWhenSatelliteDisconnects() throws Exception
+    {
+        createLiveMigrationTarget();
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode2Name,
+            Flux.just(NOT_CONNECTED_STATE).concatWith(Flux.error(new PeerNotConnectedException())),
+            true
+        );
+
+        assertNotConnected(responses);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryFailsWhenStateStreamCloses() throws Exception
+    {
+        createLiveMigrationTarget();
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode2Name,
+            Flux.just(NOT_CONNECTED_STATE).concatWith(Flux.error(new EventStreamClosedException())),
+            true
+        );
+
+        assertNotConnected(responses);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDoesNotWaitForConnections() throws Exception
+    {
+        // a plain attach keeps working while a diskful peer's connection is down, for example while the link
+        // between two sites is down
+        createLiveMigrationTarget();
+
+        List<ApiCallRc> responses = makeAvailableNeverConnected(false);
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryNoSourceDoesNotWaitForConnections() throws Exception
+    {
+        // clients like Proxmox set auto_manage_dual_primary on every attach, also when no migration is prepared
+        createLiveMigrationTarget();
+        setInUse(satelliteState, Boolean.FALSE);
+
+        List<ApiCallRc> responses = makeAvailableNeverConnected(true);
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryStaleMarkerDoesNotWaitForConnections() throws Exception
+    {
+        // the source of a prepared migration stopped using the resource without unmake-available, which leaves
+        // the markers behind while there is no migration to wait for
+        createLiveMigrationTarget();
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+        setInUse(satelliteState, Boolean.FALSE);
+
+        List<ApiCallRc> responses = makeAvailableNeverConnected(true);
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+    }
+
     /*
      * helpers
      */
+
+    /**
+     * Creates a diskful resource in use on the first node and a diskless one on the second node, the target of
+     * the live migrations in the callers.
+     *
+     * @return the second node
+     */
+    private Node createLiveMigrationTarget() throws Exception
+    {
+        addStorPool();
+        createResourceOnNode();
+        Node node2 = createSecondNode();
+        createStorPool(node2, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
+        createRscOnNode(testNode2Name, Resource.Flags.DRBD_DISKLESS.flagValue, testDisklessStorPoolName);
+        setInUse(satelliteState, Boolean.TRUE);
+        return node2;
+    }
+
+    /**
+     * Creates a diskful resource in use on the first node, a diskful one on the second node and a diskless one
+     * on the third node, the target of the live migrations in the callers.
+     *
+     * @return the second node
+     */
+    private Node createLiveMigrationTargetWithDiskfulPeer() throws Exception
+    {
+        addStorPool();
+        createResourceOnNode();
+        Node node2 = createSecondNode();
+        createStorPool(node2, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(testNode2Name, 0L, testStorPoolName);
+        createDisklessRscOnNode(createNode(testNode3Name, mockSatellite3));
+        setInUse(satelliteState, Boolean.TRUE);
+        return node2;
+    }
+
+    /**
+     * @return the connection states a resource reports for its only volume: connected to every diskful resource
+     *     except the one on the given node
+     */
+    private Map<VolumeNumber, Map<Integer, Boolean>> peersConnectedExcept(@Nullable Node notConnectedNode)
+        throws Exception
+    {
+        Map<Integer, Boolean> peersConnected = new TreeMap<>();
+        enterScope();
+        CtrlRscCrtApiHelper.getOnlineNodeIds(testRscDfn)
+            .forEach((rsc, nodeId) -> peersConnected.put(nodeId, !rsc.getNode().equals(notConnectedNode)));
+        commitAndCleanUp(true);
+        return Collections.singletonMap(new VolumeNumber(0), peersConnected);
+    }
+
+    private void setPeersConnected(
+        SatelliteState stltStateRef,
+        Map<VolumeNumber, Map<Integer, Boolean>> peersConnected
+    )
+    {
+        stltStateRef.setOnResource(testRscName, SatelliteResourceState::setPeersConnected, peersConnected);
+    }
+
+    private static ResourceState readyState(Map<VolumeNumber, Map<Integer, Boolean>> peersConnected)
+    {
+        return new ResourceState(true, peersConnected, false, false, null, null);
+    }
+
+    private static void assertNotConnected(List<ApiCallRc> responses)
+    {
+        assertThat(responses).anySatisfy(
+            rc -> assertThat(rc).anySatisfy(
+                entry -> assertThat(entry.getReturnCode())
+                    .isEqualTo(ApiConsts.FAIL_NOT_CONNECTED | ApiConsts.MASK_RSC | ApiConsts.MASK_CRT)
+            )
+        );
+    }
+
+    private static @Nullable String getTwoPrimaries(@Nullable ResourceConnection rscConn) throws Exception
+    {
+        return rscConn == null ?
+            null :
+            rscConn.getProps().getProp(PROP_KEY_TWO_PRIMARIES, ApiConsts.NAMESPC_DRBD_NET_OPTIONS);
+    }
+
+    /**
+     * Makes the resource available on the second node while its state never becomes ready, and lets the virtual
+     * time pass every timeout of the call.
+     */
+    private List<ApiCallRc> makeAvailableNeverConnected(boolean autoManageDualPrimary)
+    {
+        return makeAvailable(
+            testNode2Name,
+            Flux.just(NOT_CONNECTED_STATE).concatWith(Flux.never()),
+            autoManageDualPrimary
+        );
+    }
+
+    /**
+     * Makes the resource available on the given node, whose satellite reports the given resource states, and lets
+     * the virtual time pass every timeout of the call.
+     */
+    private List<ApiCallRc> makeAvailable(
+        NodeName nodeName,
+        Flux<ResourceState> rscStates,
+        boolean autoManageDualPrimary
+    )
+    {
+        Mockito.doReturn(rscStates).when(eventWaiter).waitForStream(any(), any());
+
+        List<ApiCallRc> responses = new ArrayList<>();
+        List<Throwable> errors = new ArrayList<>();
+        AtomicBoolean completed = new AtomicBoolean();
+        VirtualTimeScheduler scheduler = VirtualTimeScheduler.getOrSet();
+        try
+        {
+            rscMakeAvailableApiCallHandlerProvider.get().makeResourceAvailable(
+                nodeName.displayValue,
+                testRscName.displayValue,
+                new ArrayList<>(),
+                false,
+                null,
+                false,
+                Collections.emptyList(),
+                autoManageDualPrimary
+            )
+                .contextWrite(contextWrite())
+                .subscribe(responses::add, errors::add, () -> completed.set(true));
+            scheduler.advanceTimeBy(Duration.ofMinutes(5));
+        }
+        finally
+        {
+            VirtualTimeScheduler.reset();
+        }
+        assertThat(errors).isEmpty();
+        assertThat(completed).isTrue();
+        return responses;
+    }
 
     /**
      * Creates a second node, a shared storage pool on both nodes, a STORAGE-only rscDfn

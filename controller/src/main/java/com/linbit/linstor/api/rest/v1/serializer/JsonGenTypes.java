@@ -541,6 +541,20 @@ public class JsonGenTypes
          * to prepare and the resource is simply made available, so the
          * option can always be set by clients that cannot distinguish a
          * live-migration attach from a plain attach.
+         * After preparing a migration of a DRBD resource, the call waits up
+         * to 60 seconds until the resource on this node is connected to the
+         * migration source, if that is diskful, and to the diskful peers the
+         * migration source is connected to. If it is not, the call fails
+         * with `FAIL_NOT_CONNECTED` and reverts the preparation. Only if an
+         * earlier call had already prepared the same migration, the
+         * preparation is kept, and unmake-available on this node reverts it.
+         * If the resource on this node is new and the satellite of such a
+         * diskful peer is offline, the call fails with `FAIL_NOT_CONNECTED`
+         * right away, before it creates or prepares anything, since that
+         * peer cannot configure the new resource.
+         * Clients have to size their timeout for the wait: 75 seconds if the
+         * resource on this node is new, as creating it can take another 15
+         * seconds.
          * Revert with unmake-available on the migration source node.
          */
         public boolean auto_manage_dual_primary = false;

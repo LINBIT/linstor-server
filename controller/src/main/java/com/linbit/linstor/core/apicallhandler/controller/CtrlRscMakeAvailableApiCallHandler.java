@@ -2,6 +2,7 @@ package com.linbit.linstor.core.apicallhandler.controller;
 
 import com.linbit.ImplementationError;
 import com.linbit.InvalidNameException;
+import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.LinstorParsingUtils;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCallRc;
@@ -48,6 +49,7 @@ import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
+import com.linbit.linstor.utils.layer.DrbdLayerUtils;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
 import com.linbit.locks.LockGuard;
@@ -58,6 +60,7 @@ import com.linbit.locks.LockGuardFactory.LockType;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -77,6 +80,10 @@ import reactor.core.publisher.Flux;
 @Singleton
 public class CtrlRscMakeAvailableApiCallHandler
 {
+    // DRBD retries a failed connect every connect-int (10 s by default), and a link through DRBD Proxy can need a
+    // retry or two, so allow several before refusing
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(60);
+
     private final ErrorReporter errorReporter;
     private final ScopeRunner scopeRunner;
     private final CtrlTransactionHelper ctrlTransactionHelper;
@@ -94,6 +101,7 @@ public class CtrlRscMakeAvailableApiCallHandler
     private final CtrlRscActivateApiCallHandler ctrlRscActivateApiCallHandler;
     private final RemoteMap remoteMap;
     private final CtrlRscLiveMigrateHelper liveMigrateHelper;
+    private final CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
 
     @Inject
     public CtrlRscMakeAvailableApiCallHandler(
@@ -113,7 +121,8 @@ public class CtrlRscMakeAvailableApiCallHandler
         CtrlRscActivateApiCallHandler ctrlRscActivateApiCallHandlerRef,
         CtrlRscDeleteApiCallHandler ctrlRscDeleteApiCallHandlerRef,
         RemoteMap remoteMapRef,
-        CtrlRscLiveMigrateHelper liveMigrateHelperRef
+        CtrlRscLiveMigrateHelper liveMigrateHelperRef,
+        CtrlRscCrtApiHelper ctrlRscCrtApiHelperRef
     )
     {
         errorReporter = errorReporterRef;
@@ -133,6 +142,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         ctrlRscDeleteApiCallHandler = ctrlRscDeleteApiCallHandlerRef;
         remoteMap = remoteMapRef;
         liveMigrateHelper = liveMigrateHelperRef;
+        ctrlRscCrtApiHelper = ctrlRscCrtApiHelperRef;
     }
 
     /**
@@ -178,7 +188,14 @@ public class CtrlRscMakeAvailableApiCallHandler
      *     window). Reverted by unmake-available on the migration-source node. If the resource is not in
      *     use on any node there is no migration to prepare and the resource is simply made available, so
      *     clients that cannot distinguish a live-migration attach from a plain attach can always set the
-     *     option.
+     *     option. After preparing a DRBD live migration, the call waits up to a minute until the target is
+     *     connected to the migration source, if that is diskful, and to every diskful peer the source is connected
+     *     to, since the caller promotes the target right away. If it is not, the call fails with
+     *     {@link ApiConsts#FAIL_NOT_CONNECTED} in the responses and reverts the dual-primary properties, unless an
+     *     earlier call had already prepared the migration. If the call has to create the target resource while the
+     *     satellite of such a diskful peer is offline, it fails with {@link ApiConsts#FAIL_NOT_CONNECTED} before
+     *     creating or setting anything, since that peer cannot configure the new resource. If making the resource
+     *     available fails, no migration is prepared.
      */
     public Flux<ApiCallRc> makeResourceAvailable(
         String nodeNameRef,
@@ -511,9 +528,9 @@ public class CtrlRscMakeAvailableApiCallHandler
 
     /**
      * Appends the dual-primary property handling to the given flux: setting the DRBD net options for
-     * the migration, or just an info that there is nothing to prepare. Noop for the shared dual-active
-     * case (the dual-active handling is part of the regular create/activate paths) and if
-     * autoManageDualPrimary was not requested at all (null prep).
+     * the migration and waiting until the target is connected, or just an info that there is nothing to
+     * prepare. Noop for the shared dual-active case (the dual-active handling is part of the regular
+     * create/activate paths) and if autoManageDualPrimary was not requested at all (null prep).
      */
     private Flux<ApiCallRc> appendDualPrimaryPropsFlux(
         Flux<ApiCallRc> fluxRef,
@@ -527,13 +544,16 @@ public class CtrlRscMakeAvailableApiCallHandler
         {
             if (dualPrimaryPrepRef.migrationSrcRsc != null)
             {
-                flux = flux.concatWith(
-                    applyDualPrimaryProps(
-                        rscNameRef,
-                        dualPrimaryPrepRef.migrationSrcRsc.getNode().getName().displayValue,
-                        tgtNodeNameRef
-                    )
-                );
+                String srcNodeName = dualPrimaryPrepRef.migrationSrcRsc.getNode().getName().displayValue;
+                flux = flux.collectList()
+                    .flatMapMany(
+                        responses -> Flux.fromIterable(responses).concatWith(
+                            // a failed make-available must not leave two Primaries allowed
+                            responses.stream().anyMatch(ApiCallRc::hasErrors) ?
+                                Flux.empty() :
+                                applyDualPrimaryProps(rscNameRef, srcNodeName, tgtNodeNameRef)
+                        )
+                    );
             }
             else
             {
@@ -583,12 +603,69 @@ public class CtrlRscMakeAvailableApiCallHandler
         {
             // migrationSrcRsc stays null if there is no migration to prepare: the resource is already
             // in use on the target node itself or not in use anywhere (plain attach)
-            prep = new DualPrimaryPrep(
-                true,
-                findDualPrimaryMigrationSource(rscDfn, layerStack, tgtNodeNameRef)
-            );
+            @Nullable Resource migrationSrcRsc = findDualPrimaryMigrationSource(rscDfn, layerStack, tgtNodeNameRef);
+            if (migrationSrcRsc != null && (rsc == null || disklessPeerRef))
+            {
+                ensureMigrationPeersOnline(migrationSrcRsc, tgtNodeNameRef);
+            }
+            prep = new DualPrimaryPrep(true, migrationSrcRsc);
         }
         return prep;
+    }
+
+    /**
+     * A new migration target can only connect to a diskful peer once that peer's satellite has configured the new
+     * resource, so the wait for the target's connections can never succeed while that satellite is offline.
+     * Refuses before anything is created or set. An existing target is left to the wait, as the offline peer may
+     * already have it configured.
+     *
+     * @throws ApiRcException {@link ApiConsts#FAIL_NOT_CONNECTED} if the satellite of a diskful peer the target has
+     *     to be connected to is offline, see {@link CtrlRscCrtApiHelper#getMigrationTargetExpectedPeers}
+     */
+    private static void ensureMigrationPeersOnline(Resource migrationSrcRsc, String tgtNodeNameRef)
+    {
+        List<String> offlineNodeNames = CtrlRscCrtApiHelper.getMigrationTargetExpectedPeers(migrationSrcRsc, null)
+            .keySet()
+            .stream()
+            .map(Resource::getNode)
+            .filter(peerNode -> !isNodeOnline(peerNode))
+            .map(peerNode -> "'" + peerNode.getName().displayValue + "'")
+            .sorted()
+            .collect(Collectors.toList());
+        if (!offlineNodeNames.isEmpty())
+        {
+            boolean single = offlineNodeNames.size() == 1;
+            String nodes = (single ? "node " : "nodes ") + String.join(", ", offlineNodeNames);
+            throw new ApiRcException(
+                ApiCallRcImpl.entryBuilder(
+                    ApiConsts.FAIL_NOT_CONNECTED,
+                    "The live migration target cannot connect to diskful peers whose satellite is offline"
+                )
+                    .setCause(
+                        String.format(
+                            "This call creates resource '%s' on node '%s', which has to connect to the diskful %s " +
+                                "on %s before the migration. The controller cannot reach the %s there, so the new " +
+                                "resource cannot be configured on that side.",
+                            migrationSrcRsc.getResourceDefinition().getName().displayValue,
+                            tgtNodeNameRef,
+                            single ? "copy" : "copies",
+                            nodes,
+                            single ? "satellite" : "satellites"
+                        )
+                    )
+                    .setCorrection(
+                        "Reconnect the " + (single ? "satellite" : "satellites") + " on " + nodes + "."
+                    )
+                    .setSkipErrorReport(true)
+                    .build()
+            );
+        }
+    }
+
+    private static boolean isNodeOnline(Node node)
+    {
+        @Nullable Peer peer = node.getPeer();
+        return peer != null && peer.getConnectionStatus() == ApiConsts.ConnectionStatus.ONLINE;
     }
 
     /**
@@ -834,23 +911,165 @@ public class CtrlRscMakeAvailableApiCallHandler
     {
         Resource srcRsc = dataLoader.loadRsc(srcNodeNameRef, rscNameRef);
         Resource tgtRsc = dataLoader.loadRsc(tgtNodeNameRef, rscNameRef);
+        ResourceDefinition rscDfn = srcRsc.getResourceDefinition();
+
+        // on a re-apply the target may already be Primary, so a failed wait must not revert the props then
+        boolean alreadyPrepared = liveMigrateHelper.ensureNoOtherMigrationPrepared(
+            rscDfn,
+            srcNodeNameRef,
+            tgtNodeNameRef
+        );
 
         ApiCallRcImpl responses = liveMigrateHelper.setDualPrimaryProps(srcRsc, tgtRsc);
+        // without a diskful peer nothing is prepared and the target never gets UpToDate data, so a wait could only fail
+        boolean prepared = liveMigrateHelper.getMarker(
+            rscDfn,
+            InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE
+        ) != null;
 
         ctrlTransactionHelper.commit();
 
-        return Flux.<ApiCallRc>just(responses)
+        Flux<ApiCallRc> flux = Flux.<ApiCallRc>just(responses)
             .concatWith(
-                stltUpdateCaller.updateSatellites(srcRsc.getResourceDefinition(), Flux.empty())
+                stltUpdateCaller.updateSatellites(rscDfn, Flux.empty())
                     .transform(
                         updateResponses -> CtrlResponseUtils.combineResponses(
                             errorReporter,
                             updateResponses,
-                            srcRsc.getResourceDefinition().getName(),
+                            rscDfn.getName(),
                             "Updated DRBD net options for the live migration on {0}"
                         )
                     )
             );
+        if (prepared)
+        {
+            flux = flux.concatWith(waitConnected(rscNameRef, srcNodeNameRef, tgtNodeNameRef, !alreadyPrepared));
+        }
+        return flux;
+    }
+
+    /**
+     * The migration target is promoted right after make-available returns, while the source is still Primary.
+     * When the source demotes, DRBD outdates the copies the source is connected to and the target is not, so wait
+     * until the target is connected to them. A plain attach keeps the behavior of the create path, so a peer whose
+     * connection is down, for example while the link between two sites is down, does not make every attach fail.
+     *
+     * @param revertOnFailureRef whether to revert the dual-primary props if the target does not connect, so a
+     *     failed call does not leave two Primaries allowed. Otherwise the error names the command that does
+     */
+    private Flux<ApiCallRc> waitConnected(
+        String rscNameRef,
+        String srcNodeNameRef,
+        String tgtNodeNameRef,
+        boolean revertOnFailureRef
+    )
+    {
+        return scopeRunner.fluxInTransactionlessScope(
+            "Wait until the live migration target is connected",
+            lockGuardFactory.buildDeferred(LockType.READ, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
+            () -> waitConnectedInScope(rscNameRef, srcNodeNameRef, tgtNodeNameRef)
+        )
+            .onErrorResume(
+                ApiRcException.class,
+                exc -> revertOnFailureRef ?
+                    revertDualPrimaryProps(rscNameRef, srcNodeNameRef, tgtNodeNameRef).concatWith(Flux.error(exc)) :
+                    Flux.error(withUnmakeAvailableHint(exc, rscNameRef, tgtNodeNameRef))
+            );
+    }
+
+    private Flux<ApiCallRc> waitConnectedInScope(String rscNameRef, String srcNodeNameRef, String tgtNodeNameRef)
+    {
+        Flux<ApiCallRc> flux = Flux.empty();
+        @Nullable Resource srcRsc = dataLoader.loadRscOrNull(srcNodeNameRef, rscNameRef);
+        @Nullable Resource tgtRsc = dataLoader.loadRscOrNull(tgtNodeNameRef, rscNameRef);
+        if (srcRsc != null && tgtRsc != null && DrbdLayerUtils.isAnyDrbdResourceExpected(tgtRsc))
+        {
+            flux = ctrlRscCrtApiHelper.waitMigrationTargetConnected(tgtRsc, srcRsc, CONNECT_TIMEOUT).flux();
+        }
+        return flux;
+    }
+
+    private Flux<ApiCallRc> revertDualPrimaryProps(String rscNameRef, String srcNodeNameRef, String tgtNodeNameRef)
+    {
+        return scopeRunner.fluxInTransactionalScope(
+            "Revert dual-primary properties",
+            lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
+            () -> revertDualPrimaryPropsInTransaction(rscNameRef, srcNodeNameRef, tgtNodeNameRef)
+        );
+    }
+
+    private Flux<ApiCallRc> revertDualPrimaryPropsInTransaction(
+        String rscNameRef,
+        String srcNodeNameRef,
+        String tgtNodeNameRef
+    )
+    {
+        ResourceDefinition rscDfn = dataLoader.loadRscDfn(rscNameRef);
+        @Nullable String markerSrc = liveMigrateHelper.getMarker(
+            rscDfn,
+            InternalApiConsts.KEY_LIVE_MIGRATE_SOURCE_NODE
+        );
+        @Nullable String markerTgt = liveMigrateHelper.getMarker(
+            rscDfn,
+            InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE
+        );
+        ApiCallRcImpl responses = new ApiCallRcImpl();
+        Flux<ApiCallRc> flux = Flux.<ApiCallRc>just(responses);
+        // while waiting, the preparation can have been reverted and another migration prepared
+        if (srcNodeNameRef.equalsIgnoreCase(markerSrc) && tgtNodeNameRef.equalsIgnoreCase(markerTgt))
+        {
+            responses.addEntry(
+                "Reverted the live migration preparation of resource '" + rscNameRef + "' to node '" +
+                    tgtNodeNameRef + "', since the resource on that node did not connect to its diskful peers",
+                ApiConsts.MASK_INFO
+            );
+            boolean propsChanged = liveMigrateHelper.cleanupDualPrimaryProps(
+                rscDfn,
+                dataLoader.loadRscOrNull(tgtNodeNameRef, rscNameRef),
+                responses
+            );
+
+            ctrlTransactionHelper.commit();
+
+            if (propsChanged)
+            {
+                flux = flux.concatWith(
+                    stltUpdateCaller.updateSatellites(rscDfn, Flux.empty())
+                        .transform(
+                            updateResponses -> CtrlResponseUtils.combineResponses(
+                                errorReporter,
+                                updateResponses,
+                                rscDfn.getName(),
+                                "Reverted live-migration DRBD net options on {0}"
+                            )
+                        )
+                );
+            }
+        }
+        else
+        {
+            responses.addEntry(
+                "The live migration preparation of resource '" + rscNameRef + "' from node '" + srcNodeNameRef +
+                    "' to node '" + tgtNodeNameRef + "' was changed by another request in the meantime, " +
+                    "not reverting it",
+                ApiConsts.MASK_INFO
+            );
+        }
+        return flux;
+    }
+
+    private static ApiRcException withUnmakeAvailableHint(ApiRcException exc, String rscNameRef, String tgtNodeNameRef)
+    {
+        ApiCallRc.RcEntry entry = exc.getApiCallRc().get(0);
+        return new ApiRcException(
+            ApiCallRcImpl.entryBuilder(entry.getReturnCode(), entry.getMessage())
+                .setCorrection(
+                    entry.getCorrection() + ", or revert the live migration that an earlier call prepared with " +
+                        "'unmake-available " + tgtNodeNameRef + " " + rscNameRef + "'"
+                )
+                .setSkipErrorReport(true)
+                .build()
+        );
     }
 
     private Flux<ApiCallRc> updateSatellitesForSharedTarget(ResourceDefinition rscDfn)
