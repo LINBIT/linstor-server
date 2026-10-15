@@ -999,12 +999,12 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
      *  <li>Sets {@value ApiConsts#KEY_RSC_MIGRATE_FROM} if necessary</li>
      *  <li>Recreates layer data</li>
      *  <li>Marks the resource {@link Resource.Flags#INACTIVE} and {@link Resource.Flags#INACTIVATING} in the same
-     *   transaction if <code>inactiveRef</code> is set</li>
+     *   transaction if it has to be deactivated</li>
      *  <li>Sets {@value ApiConsts#KEY_RSC_DISKFUL_BY} if <code>diskfulByRef</code> is non-null, otherwise removes
      *   the property</li>
      * </ul>
      *
-     * @return A flux that deactivates the resource or continues its deactivation if required (empty flux otherwise)
+     * @return A flux that continues the deactivation if required (empty flux otherwise)
      *
      * @throws ApiRcException {@link ApiConsts#FAIL_IN_USE} if the resource has to be deactivated but is in use, or
      *     if the migrate-from resource is in use
@@ -1050,11 +1050,6 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
                     "Resource got deactivated as target shared storage pool is already used by a shared resource"
                 )
             );
-            deactivateFlux = ctrlRscActivateApiCallHandler.deactivateRsc(
-                rsc.getNode().getName().displayValue,
-                rscDfn.getName().displayValue
-            );
-
             /*
              * We also have to remove the currently diskless DrbdRscData and free up the node-id as now we must
              * use the shared resource's node-id. We still need to preserve TCP ports though.
@@ -1079,9 +1074,9 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         ctrlLayerStackHelper.ensureStackDataExists(rsc, layerList, payload);
         setDiskfulByProp(rsc, diskfulByRef);
 
-        if (inactiveRef)
+        if (deactivate)
         {
-            // commit INACTIVE together with the toggle: a separate deactivation would race with the new layer data
+            // commit INACTIVE together with the toggle, a controller restart would not run a separate deactivation
             markInactivating(rsc);
             ResourceDataUtils.recalculateVolatileRscData(ctrlLayerStackHelper, rsc);
             deactivateFlux = ctrlRscActivateApiCallHandler.continueDeactivation(

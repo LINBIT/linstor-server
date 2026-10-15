@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use, instead of being half applied
 - Fixed an ImplementationError about a mismatching RscLayerId when creating an inactive resource on a node with a
   diskless resource, for example a tiebreaker
+- Fixed a controller restart during toggle-disk into an already used shared storage pool leaving the shared volume
+  active on two nodes
+- Fixed resources staying INACTIVATING after the controller restarted or lost the satellite during a deactivation
 
 ## [1.36.0-beta.1] - 2026-11-16
 

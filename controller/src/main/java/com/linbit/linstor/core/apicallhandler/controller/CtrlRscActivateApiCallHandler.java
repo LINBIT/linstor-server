@@ -36,6 +36,7 @@ import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHa
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
@@ -43,7 +44,7 @@ import java.util.List;
 import reactor.core.publisher.Flux;
 
 @Singleton
-public class CtrlRscActivateApiCallHandler
+public class CtrlRscActivateApiCallHandler implements CtrlSatelliteConnectionListener
 {
     private final ErrorReporter errorReporter;
     private final ScopeRunner scopeRunner;
@@ -90,6 +91,20 @@ public class CtrlRscActivateApiCallHandler
     public Flux<ApiCallRc> deactivateRsc(String nodeNameRef, String rscNameRef)
     {
         return setResourceActiveState(nodeNameRef, rscNameRef, false);
+    }
+
+    @Override
+    public Collection<Flux<ApiCallRc>> resourceConnected(Resource rsc)
+    {
+        // a deactivation whose second step was lost, for example by a controller restart
+        return rsc.getStateFlags().isSet(Resource.Flags.INACTIVE, Resource.Flags.INACTIVATING) ?
+            Collections.singleton(
+                continueDeactivation(
+                    rsc.getNode().getName().displayValue,
+                    rsc.getResourceDefinition().getName().displayValue
+                )
+            ) :
+            Collections.emptySet();
     }
 
     /**

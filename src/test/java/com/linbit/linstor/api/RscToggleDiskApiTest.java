@@ -342,6 +342,32 @@ public class RscToggleDiskApiTest extends ApiTestBase
     }
 
     @Test
+    public void toggleDiskfulIntoUsedSharedStorPoolCommitsInactive() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+
+        createDisklessRscNextToUsedSharedStorPool();
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+
+        // stop after the toggle's own transaction, as a controller that dies right after its commit would
+        rscToggleDiskApiCallHandlerProvider.get().resourceToggleDisk(
+            TEST_NODE_NAME,
+            TEST_RSC_NAME,
+            TEST_SP_NAME,
+            null,
+            null,
+            ToggleOp.INTO_DRBD_DISKFUL,
+            null
+        )
+            .contextWrite(contextWrite())
+            .take(1)
+            .blockLast();
+
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DISK_ADD_REQUESTED)).isTrue();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+    }
+
+    @Test
     public void createInactiveOnTieBreakerIntoUsedSharedStorPool() throws Exception
     {
         Mockito.when(mockPeer.isOnline()).thenReturn(true);
@@ -364,6 +390,24 @@ public class RscToggleDiskApiTest extends ApiTestBase
         // a deactivation sent before the toggle recreated the layer data would carry the replaced layer data ID,
         // which the satellite reports back after the controller forgot it
         assertThat(inactiveLayerIds).isNotEmpty().containsOnly(rsc.getLayerData().getRscLayerId());
+    }
+
+    @Test
+    public void createOnTieBreakerIntoUsedSharedStorPoolDeactivates() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+
+        createDisklessRscNextToUsedSharedStorPool(
+            Resource.Flags.DRBD_DISKLESS.flagValue | Resource.Flags.TIE_BREAKER.flagValue
+        );
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+
+        // without --inactive as well: the toggle into an occupied shared storage pool deactivates the new copy
+        ApiCallRc rc = createRscOnNodeViaApi(TEST_NODE_NAME, 0L, TEST_SP_NAME);
+
+        assertThat(rc.hasErrors()).as(rc.toString()).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
     }
 
     @Test
