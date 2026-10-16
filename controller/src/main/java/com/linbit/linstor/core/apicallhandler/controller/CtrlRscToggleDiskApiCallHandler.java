@@ -1254,6 +1254,31 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
         }
     }
 
+    /**
+     * Whether another resource of the same resource definition uses the DRBD node-id of this one, as the copies of
+     * the same data in a shared storage pool do.
+     */
+    private boolean sharesDrbdNodeId(Resource rsc) throws ImplementationError
+    {
+        boolean shared = false;
+        @Nullable DrbdRscData<Resource> drbdRscData = getDrbdRscDataOrNull(rsc);
+        if (drbdRscData != null)
+        {
+            int nodeId = drbdRscData.getNodeId().value;
+            Iterator<Resource> rscIter = rsc.getResourceDefinition().iterateResource();
+            while (!shared && rscIter.hasNext())
+            {
+                Resource otherRsc = rscIter.next();
+                if (!otherRsc.equals(rsc))
+                {
+                    @Nullable DrbdRscData<Resource> otherDrbdRscData = getDrbdRscDataOrNull(otherRsc);
+                    shared = otherDrbdRscData != null && otherDrbdRscData.getNodeId().value == nodeId;
+                }
+            }
+        }
+        return shared;
+    }
+
     private @Nullable DrbdRscData<Resource> getDrbdRscDataOrNull(Resource rsc) throws ImplementationError
     {
         Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
@@ -1529,7 +1554,16 @@ public class CtrlRscToggleDiskApiCallHandler implements CtrlSatelliteConnectionL
              * LayerData will be recreated with ensureStackDataExists.
              * However, we still need to remember our DRBD settings if we had / have DRBD in the list
              */
-            copyDrbdSettings(rsc, payload);
+            if (sharesDrbdNodeId(rsc))
+            {
+                // a copy in a shared storage pool holds the shared peer's node-id, a diskless peer needs its own
+                recordReplacedDrbdLayerRscId(rsc, payload);
+                copyDrbdTcpPortsIfExists(rsc, payload);
+            }
+            else
+            {
+                copyDrbdSettings(rsc, payload);
+            }
             layerList = removeLayerData(rsc);
         }
         else

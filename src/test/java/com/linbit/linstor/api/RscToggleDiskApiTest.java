@@ -368,6 +368,26 @@ public class RscToggleDiskApiTest extends ApiTestBase
     }
 
     @Test
+    public void toggleDisklessFromUsedSharedStorPoolGetsOwnNodeId() throws Exception
+    {
+        Mockito.when(mockPeer.isOnline()).thenReturn(true);
+
+        createDisklessRscNextToUsedSharedStorPool();
+        Resource rsc = testSatelliteNode.getResource(testRscName);
+        Resource sharedPeer = testSatelliteNode2.getResource(testRscName);
+        toggleDisk(ToggleOp.INTO_DRBD_DISKFUL, TEST_SP_NAME);
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isTrue();
+        assertThat(getDrbdNodeId(rsc)).isEqualTo(getDrbdNodeId(sharedPeer));
+
+        ApiCallRc rc = toggleDisk(ToggleOp.INTO_DRBD_DISKLESS, TEST_DISKLESS_SP_NAME);
+
+        assertThat(rc.hasErrors()).as(rc.toString()).isFalse();
+        assertThat(rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)).isTrue();
+        // the INACTIVE copy held the shared peer's node-id, an active diskless peer needs its own
+        assertThat(getDrbdNodeId(rsc)).isNotEqualTo(getDrbdNodeId(sharedPeer));
+    }
+
+    @Test
     public void createInactiveOnTieBreakerIntoUsedSharedStorPool() throws Exception
     {
         Mockito.when(mockPeer.isOnline()).thenReturn(true);
@@ -613,6 +633,24 @@ public class RscToggleDiskApiTest extends ApiTestBase
         createStorPool(testSatelliteNode, testDisklessStorPoolName, DeviceProviderKind.DISKLESS);
         createRscOnNode(TEST_NODE_2_NAME, 0L, TEST_SP_NAME);
         createRscOnNode(TEST_NODE_NAME, disklessRscFlags, TEST_DISKLESS_SP_NAME);
+    }
+
+    private ApiCallRc toggleDisk(ToggleOp toggleOp, String storPoolNameStr)
+    {
+        ApiCallRcImpl apiCallRc = new ApiCallRcImpl();
+        rscToggleDiskApiCallHandlerProvider.get().resourceToggleDisk(
+            TEST_NODE_NAME,
+            TEST_RSC_NAME,
+            storPoolNameStr,
+            null,
+            null,
+            toggleOp,
+            null
+        )
+            .contextWrite(contextWrite())
+            .toStream()
+            .forEach(apiCallRc::addEntries);
+        return apiCallRc;
     }
 
     private ApiCallRc createRscOnNodeViaApi(String nodeNameStr, long flags, String storPoolNameStr)

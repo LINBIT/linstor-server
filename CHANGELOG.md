@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed a controller restart during toggle-disk into an already used shared storage pool leaving the shared volume
   active on two nodes
 - Fixed resources staying INACTIVATING after the controller restarted or lost the satellite during a deactivation
+- Fixed toggle-disk of an inactive copy in a shared storage pool back to diskless reusing the shared peer's DRBD
+  node-id, which made drbdadm adjust fail on both nodes
 
 ## [1.36.0-beta.1] - 2026-11-16
 
