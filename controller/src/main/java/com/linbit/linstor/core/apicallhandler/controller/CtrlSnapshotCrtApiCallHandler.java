@@ -48,10 +48,6 @@ import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
 
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.getSnapshotDescriptionInline;
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.makeSnapshotContext;
-import static com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller.notConnectedError;
-
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -69,6 +65,10 @@ import java.util.stream.Collectors;
 
 import reactor.core.publisher.Flux;
 import reactor.util.function.Tuple2;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.getSnapshotDescriptionInline;
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.makeSnapshotContext;
+import static com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller.notConnectedError;
 
 @Singleton
 public class CtrlSnapshotCrtApiCallHandler
@@ -200,7 +200,8 @@ public class CtrlSnapshotCrtApiCallHandler
         );
     }
 
-    public Flux<ApiCallRc> createSnapshot(CreateMultiSnapRequest req){
+    public Flux<ApiCallRc> createSnapshot(CreateMultiSnapRequest req)
+    {
         return createSnapshot(req, true);
     }
 
@@ -719,6 +720,7 @@ public class CtrlSnapshotCrtApiCallHandler
             {
                 setTakeSnapshotPrivileged(snapshot, false);
                 setShipBackupPrivileged(snapshot, false);
+                ctrlSnapshotCrtHelper.markSnapVlmsCreationFinished(snapshot);
             }
             resumeIoPrivileged(rscDfn);
 
@@ -1032,6 +1034,7 @@ public class CtrlSnapshotCrtApiCallHandler
                 {
                     isEbsSnapshot |= isEbsSnapshot(snapshot);
                     setTakeSnapshotPrivileged(snapshot, false);
+                    ctrlSnapshotCrtHelper.markSnapVlmsCreationFinished(snapshot);
                 }
 
                 enableFlagPrivileged(snapDfn, SnapshotDefinition.Flags.SUCCESSFUL);

@@ -24,6 +24,7 @@ import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.SnapshotName;
 import com.linbit.linstor.core.identifier.VolumeNumber;
+import com.linbit.linstor.core.objects.FreeSpaceTracker;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.Flags;
@@ -59,9 +60,6 @@ import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
 import com.linbit.utils.StringUtils;
 
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.getSnapshotVlmDfnDescriptionInline;
-import static com.linbit.linstor.utils.layer.LayerVlmUtils.getStorPoolMap;
-
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -78,6 +76,9 @@ import java.util.TreeSet;
 import java.util.concurrent.ThreadLocalRandom;
 
 import reactor.core.publisher.Flux;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.getSnapshotVlmDfnDescriptionInline;
+import static com.linbit.linstor.utils.layer.LayerVlmUtils.getStorPoolMap;
 
 @Singleton
 public class CtrlSnapshotCrtHelper
@@ -547,6 +548,14 @@ public class CtrlSnapshotCrtHelper
                 );
             }
         }
+
+        // we just created layer data for this snapshot which means we just started tracking vlmCreation in the
+        // FreeSpaceMgr of the storage pool, and calling the following method already untracks the vlmCreation in the
+        // FSM again. the only alternative (to avoid this register + unregister in the same transaction) would be to
+        // introduce some flag or some other switch, but that would need to be passed down many methods. since this
+        // method is called rarely in general registering + unregistering in the same transaction is accepted.
+        markSnapVlmsCreationFinished(snapshot);
+
         return snapshot;
     }
 
@@ -759,6 +768,31 @@ public class CtrlSnapshotCrtHelper
         catch (InvalidKeyException | InvalidValueException exc)
         {
             throw new ImplementationError(exc);
+        }
+    }
+
+    /**
+     * Calls {@link FreeSpaceTracker#vlmCreationFinished(VlmProviderObject, Long, Long)} for all storage
+     * volume data of the given snapshot so the snapshot volumes no longer count in
+     * {@link FreeSpaceTracker#getPendingAllocatedSum()}
+     */
+    public void markSnapVlmsCreationFinished(Snapshot snapshotRef)
+    {
+        Set<AbsRscLayerObject<Snapshot>> storSnapDataSet = LayerRscUtils.getRscDataByLayer(
+            snapshotRef.getLayerData(),
+            DeviceLayerKind.STORAGE
+        );
+        for (AbsRscLayerObject<Snapshot> storSnapData : storSnapDataSet)
+        {
+            for (VlmProviderObject<Snapshot> storSnapVlmData : storSnapData.getVlmLayerObjects().values())
+            {
+                @Nullable StorPool storPool = storSnapVlmData.getStorPool();
+                if (storPool != null)
+                {
+                    // no need to update freeCapacity / totalCapacity. the next FreeCapacityFetcher query updates them
+                    storPool.getFreeSpaceTracker().vlmCreationFinished(storSnapVlmData, null, null);
+                }
+            }
         }
     }
 
