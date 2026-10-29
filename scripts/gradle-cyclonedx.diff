@@ -1,8 +1,8 @@
 diff --git a/build.gradle b/build.gradle
-index 9df6c840c..2f0654160 100644
+index 1b6af4b..de4d955 100644
 --- a/build.gradle
 +++ b/build.gradle
-@@ -10,6 +10,14 @@ buildscript {
+@@ -10,6 +10,17 @@ buildscript {
  
  plugins {
      id("net.ltgt.errorprone") version "5.2.0" apply false
@@ -13,7 +13,10 @@ index 9df6c840c..2f0654160 100644
 +    projectType = "application"
 +    outputName = "linstor-server"
 +    outputFormat = "json"
-+    skipConfigs = ["h2v1migration"]
++    // Only the runtime classpath: not the build and test tools (errorprone,
++    // jacoco, junit), nor the H2 1.x jar that only 'linstor-database
++    // migrate-h2' loads (its CVEs kept alerting the cve-scan job).
++    includeConfigs = ["runtimeClasspath"]
  }
  
  apply plugin: 'java'
