@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed request that had set new properties no longer leaves an empty node connection behind until restart
+
 ## [1.36.0-beta.1] - 2026-11-16
 
 ### Added

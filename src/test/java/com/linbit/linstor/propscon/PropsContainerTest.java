@@ -395,6 +395,44 @@ public class PropsContainerTest extends GenericDbBase
     }
 
     @Test
+    public void testRollbackOfNewProps() throws Throwable
+    {
+        root.clear();
+        transMgrProvider.get().commit();
+
+        root.setProp("a", "a");
+        root.setProp("ns/sub/b", "b");
+        root.setProp("c", "c");
+        root.removeProp("c");
+        transMgrProvider.get().rollback();
+
+        assertTrue(root.isEmpty());
+        assertEquals(0, root.size());
+        assertFalse(root.iterateNamespaces().hasNext());
+        assertNull(root.getNamespace("ns"));
+    }
+
+    @Test
+    public void testRollbackOfNewPropsInExistingNamespace() throws Throwable
+    {
+        root.clear();
+        root.setProp("ns/a", "a");
+        transMgrProvider.get().commit();
+
+        root.setProp("ns/b", "b");
+        root.setProp("ns/sub/c", "c");
+        root.removeProp("ns/a");
+        transMgrProvider.get().rollback();
+
+        assertEquals(1, root.size());
+        assertEquals("a", root.getProp("ns/a"));
+        Props ns = root.getNamespace("ns");
+        assertNotNull(ns);
+        assertEquals(1, ns.size());
+        assertFalse(ns.iterateNamespaces().hasNext());
+    }
+
+    @Test
     public void testSetAllPropsWithNamespace() throws Throwable
     {
         root.clear();

@@ -946,18 +946,22 @@ public class PropsContainer extends AbsTransactionObject implements Props
                     targetContainer = root.ensureNamespaceExists(key.substring(0, idx));
                 }
                 String relativeKey = key.substring(idx + 1);
-                String oldValue;
                 if (value == null)
                 {
-                    oldValue = targetContainer.propMap.remove(relativeKey);
+                    // the key did not exist before the transaction
+                    if (targetContainer.propMap.remove(relativeKey) != null)
+                    {
+                        targetContainer.modifySize(-1);
+                    }
+                    // drop the namespaces that were only created for this key
+                    targetContainer.removeCleanup();
                 }
                 else
                 {
-                    oldValue = targetContainer.propMap.put(relativeKey, value);
-                }
-                if (oldValue == null)
-                {
-                    targetContainer.modifySize(1);
+                    if (targetContainer.propMap.put(relativeKey, value) == null)
+                    {
+                        targetContainer.modifySize(1);
+                    }
                 }
             }
             catch (InvalidKeyException | DatabaseException exc)
