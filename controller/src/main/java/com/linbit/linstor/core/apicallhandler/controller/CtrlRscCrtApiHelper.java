@@ -21,6 +21,7 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlRscToggleDiskApiCal
 import com.linbit.linstor.core.apicallhandler.controller.helpers.AllocationGranularityHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.ResourceCreateCheck;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
@@ -519,7 +520,14 @@ public class CtrlRscCrtApiHelper
             Props rscProps = ctrlPropsHelper.getProps(rsc);
 
             ctrlPropsHelper.fillProperties(
-                responses, LinStorObject.RSC, rscPropsMap, rscProps, ApiConsts.FAIL_ACC_DENIED_RSC
+                responses,
+                LinStorObject.RSC,
+                rscPropsMap,
+                rscProps,
+                ApiConsts.FAIL_ACC_DENIED_RSC,
+                Collections.emptyList(),
+                Collections.emptyMap(),
+                PropsCheckTarget.forRsc(rsc)
             );
 
             if (ctrlVlmCrtApiHelper.isDiskless(rsc) && storPoolNameStr == null)

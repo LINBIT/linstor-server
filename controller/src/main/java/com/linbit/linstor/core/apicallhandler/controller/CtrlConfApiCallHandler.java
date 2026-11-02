@@ -39,6 +39,8 @@ import com.linbit.linstor.core.apicallhandler.controller.helpers.EncryptionHelpe
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlBackupQueueInternalCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.CtrlPropsChecker;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDefinitionUtils;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ZfsDeleteStrategy;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ZfsRollbackStrategy;
@@ -147,6 +149,7 @@ public class CtrlConfApiCallHandler
     private final BalanceResourcesTask balanceResourcesTask;
 
     private final CtrlRscAutoHelper ctrlRscAutoHelper;
+    private final CtrlPropsChecker propsChecker;
     private final Map<ServiceName, SystemService> systemServicesMap;
 
 
@@ -206,7 +209,8 @@ public class CtrlConfApiCallHandler
         TaskScheduleService taskScheduleServiceRef,
         BalanceResourcesTask balanceResourcesTaskRef,
         CtrlRscAutoHelper ctrlRscAutoHelperRef,
-        Map<ServiceName, SystemService> systemServicesMapRef
+        Map<ServiceName, SystemService> systemServicesMapRef,
+        CtrlPropsChecker propsCheckerRef
     )
     {
         errorReporter = errorReporterRef;
@@ -240,6 +244,7 @@ public class CtrlConfApiCallHandler
         balanceResourcesTask = balanceResourcesTaskRef;
         ctrlRscAutoHelper = ctrlRscAutoHelperRef;
         systemServicesMap = systemServicesMapRef;
+        propsChecker = propsCheckerRef;
     }
 
     public void updateSatelliteConf()
@@ -443,6 +448,13 @@ public class CtrlConfApiCallHandler
             apiCallRc.addEntries(result.objA);
             notifyStlts |= result.objB;
         }
+
+        // whatever is not a controller-only property ends up in the satellite properties
+        propsChecker.check(
+            PropsCheckTarget.withoutObject(),
+            LinStorObject.CTRL,
+            systemConfRepository.getStltConfForChange()
+        );
 
         for (Resource rsc : updateRscs)
         {
@@ -843,7 +855,7 @@ public class CtrlConfApiCallHandler
             }
             List<String> ignoredKeys = new ArrayList<>();
             ignoredKeys.add(ApiConsts.NAMESPC_AUXILIARY + "/");
-            ignoredKeys.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
+            ignoredKeys.addAll(propsChecker.getWildcardNamespaces(LinStorObject.CTRL));
 
             if (fullKey.startsWith(ApiConsts.NAMESPC_CLUSTER_REMOTE))
             {
@@ -1481,7 +1493,7 @@ public class CtrlConfApiCallHandler
             }
             List<String> ignoredKeys = new ArrayList<>();
             ignoredKeys.add(ApiConsts.NAMESPC_AUXILIARY + "/");
-            ignoredKeys.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
+            ignoredKeys.addAll(propsChecker.getWildcardNamespaces(LinStorObject.CTRL));
 
             boolean isPropWhitelisted = whitelistProps.isAllowed(
                 LinStorObject.CTRL,

@@ -8,6 +8,7 @@ import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
@@ -206,24 +207,18 @@ public class CtrlSnapshotApiCallHandler
                     {
                         Props snapDfnProps = snapDfn.getSnapDfnProps();
 
-                        List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-                        prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
                         ctrlPropsHelper.fillProperties(
                             apiCallRcs,
                             LinStorObject.SNAP_DFN,
                             overrideProps,
-                            snapDfnProps,
-                            ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
-                            prefixesIgnoringWhitelistCheck
-                        );
-                        ctrlPropsHelper.remove(
-                            apiCallRcs,
-                            LinStorObject.SNAP_DFN,
-                            snapDfnProps,
                             deletePropKeys,
                             deletePropNamespaces,
-                            prefixesIgnoringWhitelistCheck
+                            snapDfnProps,
+                            ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
+                            Collections.emptyList(),
+                            Collections.emptyList(),
+                            Collections.emptyMap(),
+                            PropsCheckTarget.withoutObject()
                         );
                     }
 

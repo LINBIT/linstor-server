@@ -42,6 +42,7 @@ import com.linbit.linstor.core.apicallhandler.controller.helpers.StorPoolHelper;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlBackupQueueInternalCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdater;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.apicallhandler.controller.utils.SatelliteResourceStateDrbdUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
@@ -266,18 +267,6 @@ public class CtrlNodeApiCallHandler
 
             node = createNode(nodeName, type);
 
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
-            ctrlPropsHelper.fillProperties(
-                responses,
-                LinStorObject.NODE,
-                propsMap,
-                ctrlPropsHelper.getProps(node),
-                ApiConsts.FAIL_ACC_DENIED_NODE,
-                prefixesIgnoringWhitelistCheck
-            );
-
             for (NetInterfaceApi netIfApi : netIfs)
             {
                 TcpPortNumber port = null;
@@ -304,6 +293,18 @@ public class CtrlNodeApiCallHandler
 
                 node.addNetInterface(netIf);
             }
+
+            // after the network interfaces, the properties might name one of them
+            ctrlPropsHelper.fillProperties(
+                responses,
+                LinStorObject.NODE,
+                propsMap,
+                ctrlPropsHelper.getProps(node),
+                ApiConsts.FAIL_ACC_DENIED_NODE,
+                Collections.emptyList(),
+                Collections.emptyMap(),
+                PropsCheckTarget.forNode(node)
+            );
 
             if (getActiveStltConn(node) == null)
             {
@@ -526,27 +527,19 @@ public class CtrlNodeApiCallHandler
             Map<String, PropertyChangedListener> propsChangedListeners = propsChangeListenerBuilderProvider.get()
                 .buildPropsChangedListeners(node, specialPropFluxes);
 
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
             Props props = ctrlPropsHelper.getProps(node);
             notifyStlts = ctrlPropsHelper.fillProperties(
                 apiCallRcs,
                 LinStorObject.NODE,
                 overrideProps,
-                props,
-                ApiConsts.FAIL_ACC_DENIED_NODE,
-                prefixesIgnoringWhitelistCheck,
-                propsChangedListeners
-            ) || notifyStlts;
-            notifyStlts = ctrlPropsHelper.remove(
-                apiCallRcs,
-                LinStorObject.NODE,
-                props,
                 deletePropKeys,
                 deleteNamespaces,
-                prefixesIgnoringWhitelistCheck,
-                propsChangedListeners
+                props,
+                ApiConsts.FAIL_ACC_DENIED_NODE,
+                Collections.emptyList(),
+                Collections.emptyList(),
+                propsChangedListeners,
+                PropsCheckTarget.forNode(node)
             ) || notifyStlts;
 
             flux = flux.concatWith(checkProperties(apiCallRcs, node, overrideProps, deletePropKeys, deleteNamespaces));
@@ -911,25 +904,6 @@ public class CtrlNodeApiCallHandler
     )
         throws InvalidNameException, DatabaseException
     {
-        /*
-         * Checks that throw exceptions
-         */
-
-        // check if specified preferred network interface exists
-        ctrlPropsHelper.checkPrefNic(
-            node,
-            overrideProps.get(ApiConsts.KEY_STOR_POOL_PREF_NIC),
-            ApiConsts.MASK_NODE
-        );
-        // check if specified "outside address" network interface exists
-        ctrlPropsHelper.checkPrefOutsideAddress(
-            node,
-            overrideProps.get(
-                ApiConsts.NAMESPC_LINSTOR_DRBD + "/" + ApiConsts.KEY_DRBD_OUTSIDE_ADDRESS
-            ),
-            ApiConsts.MASK_NODE
-        );
-
         /*
          * Checks that only generate warnings
          */

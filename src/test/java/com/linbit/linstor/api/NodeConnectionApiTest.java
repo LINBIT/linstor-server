@@ -11,6 +11,7 @@ import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.NodeConnection;
 import com.linbit.linstor.core.types.LsIpAddress;
 import com.linbit.linstor.netcom.Peer;
+import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.satellitestate.SatelliteState;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
@@ -336,6 +337,129 @@ public class NodeConnectionApiTest extends ApiTestBase
     }
 
     @Test
+    public void modPathPropOnlyOneNode() throws Exception
+    {
+        createNetInterfaces();
+
+        evaluateTest(
+            new ModifyNodeConnCall(ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+        );
+
+        // the implicitly created connection is rolled back
+        assertThat(getNodeConn()).isNull();
+    }
+
+    @Test
+    public void modPathPropAfterRejectedPath() throws Exception
+    {
+        createNetInterfaces();
+
+        evaluateTest(
+            new ModifyNodeConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(AUX_KEY, "value")
+        );
+
+        evaluateTest(
+            new ModifyNodeConnCall(ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(ApiConsts.NAMESPC_CONNECTION_PATHS + "/path2/" + TEST_NODE_A, TEST_NET_IF)
+        );
+
+        // the rejected path must not block later modifications
+        evaluateTest(
+            new ModifyNodeConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+    }
+
+    @Test
+    public void modPathPropDeleteOneNode() throws Exception
+    {
+        createNetInterfaces();
+
+        evaluateTest(
+            new ModifyNodeConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+
+        evaluateTest(
+            new ModifyNodeConnCall(ApiConsts.FAIL_INVLD_PROP)
+                .deleteProp(pathKey(TEST_NODE_A))
+        );
+
+        NodeConnection nodeConn = getNodeConn();
+        assertThat(nodeConn).isNotNull();
+        assertThat(nodeConn.getProps().getProp(pathKey(TEST_NODE_A))).isEqualTo(TEST_NET_IF);
+        assertThat(nodeConn.getProps().getProp(pathKey(TEST_NODE_B))).isEqualTo(TEST_NET_IF);
+    }
+
+    @Test
+    public void modPathPropDeleteBothNodes() throws Exception
+    {
+        createNetInterfaces();
+
+        evaluateTest(
+            new ModifyNodeConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+
+        evaluateTest(
+            new ModifyNodeConnCall(
+                ApiConsts.MASK_DEL | ApiConsts.DELETED,
+                ApiConsts.MODIFIED
+            )
+                .deleteProp(pathKey(TEST_NODE_A))
+                .deleteProp(pathKey(TEST_NODE_B))
+        );
+
+        assertThat(getNodeConn()).isNull();
+    }
+
+    @Test
+    public void modPathPropDeletePathNamespaceKeepsOtherPath() throws Exception
+    {
+        createNetInterfaces();
+
+        evaluateTest(
+            new ModifyNodeConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey("path1", TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey("path1", TEST_NODE_B), TEST_NET_IF)
+                .overrideProps(pathKey("path2", TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey("path2", TEST_NODE_B), TEST_NET_IF)
+        );
+
+        evaluateTest(
+            new ModifyNodeConnCall(ApiConsts.MODIFIED)
+                .deleteNamespace(ApiConsts.NAMESPC_CONNECTION_PATHS + "/path1")
+        );
+
+        Props props = getNodeConn().getProps();
+        assertThat(props.getProp(pathKey("path1", TEST_NODE_A))).isNull();
+        assertThat(props.getProp(pathKey("path1", TEST_NODE_B))).isNull();
+        assertThat(props.getProp(pathKey("path2", TEST_NODE_A))).isEqualTo(TEST_NET_IF);
+        assertThat(props.getProp(pathKey("path2", TEST_NODE_B))).isEqualTo(TEST_NET_IF);
+        assertThat(props.size()).isEqualTo(2);
+    }
+
+    @Test
     public void listNodeConnections() throws Exception
     {
         evaluateTest(
@@ -380,7 +504,12 @@ public class NodeConnectionApiTest extends ApiTestBase
 
     private static String pathKey(String nodeName)
     {
-        return ApiConsts.NAMESPC_CONNECTION_PATHS + "/path1/" + nodeName;
+        return pathKey("path1", nodeName);
+    }
+
+    private static String pathKey(String pathName, String nodeName)
+    {
+        return ApiConsts.NAMESPC_CONNECTION_PATHS + "/" + pathName + "/" + nodeName;
     }
 
     private class ModifyNodeConnCall extends AbsApiCallTester

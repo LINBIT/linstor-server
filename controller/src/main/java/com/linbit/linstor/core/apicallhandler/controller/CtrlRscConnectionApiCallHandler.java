@@ -8,17 +8,13 @@ import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
-import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.ApiSuccessUtils;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
 import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.apicallhandler.response.ResponseConverter;
-import com.linbit.linstor.core.identifier.NetInterfaceName;
-import com.linbit.linstor.core.identifier.NodeName;
-import com.linbit.linstor.core.objects.NetInterface;
-import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceConnection;
 import com.linbit.linstor.dbdrivers.DatabaseException;
@@ -36,6 +32,7 @@ import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -102,12 +99,19 @@ class CtrlRscConnectionApiCallHandler
             ResourceConnection rscConn =
                 ctrlRscConnectionHelper.createRscConn(nodeName1Str, nodeName2Str, rscNameStr, null);
 
+            List<String> keysIgnored = new ArrayList<>();
+            keysIgnored.add(ApiConsts.NAMESPC_CONNECTION_PATHS + "/");
+
             ctrlPropsHelper.fillProperties(
                 apiCallRcs,
                 LinStorObject.RSC_CONN,
                 rscConnPropsMap,
                 getProps(rscConn),
-                ApiConsts.FAIL_ACC_DENIED_RSC_CONN);
+                ApiConsts.FAIL_ACC_DENIED_RSC_CONN,
+                keysIgnored,
+                Collections.emptyMap(),
+                PropsCheckTarget.forRscConn(rscConn)
+            );
 
             ctrlTransactionHelper.commit();
 
@@ -180,56 +184,6 @@ class CtrlRscConnectionApiCallHandler
             ResourceConnection rscConn =
                 ctrlRscConnectionHelper.loadOrCreateRscConn(rscConnUuid, nodeName1, nodeName2, rscNameStr);
 
-            for (String key : overrideProps.keySet())
-            {
-                if (key.startsWith(ApiConsts.NAMESPC_CONNECTION_PATHS + "/"))
-                {
-                    if (key.matches(ApiConsts.NAMESPC_CONNECTION_PATHS + "/.*/.*"))
-                    {
-                        // check node name is correct
-                        int lastSlash = key.lastIndexOf('/');
-                        String nodeName = key.substring(lastSlash + 1);
-                        if (!nodeName.equals(nodeName1) && !nodeName.equals(nodeName2))
-                        {
-                            throw new ApiRcException(ApiCallRcImpl
-                                .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "Connection path node unknown.")
-                                .setCause("The node name '" + nodeName + "' is unknown.")
-                                .build()
-                            );
-                        }
-
-                        // now check that the interface name are correct/existing
-                        String netIfName = overrideProps.get(key);
-                        Node node = rscConn.getNode(new NodeName(nodeName));
-                        NetInterface netInterface = node.getNetInterface(
-                            new NetInterfaceName(netIfName)
-                        );
-                        if (netInterface == null)
-                        {
-                            throw new ApiRcException(ApiCallRcImpl
-                                .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "NetInterface for node unknown.")
-                                .setCause(
-                                    String.format(
-                                        "The Netinterface '%s' is not known for node '%s'",
-                                        netIfName, nodeName
-                                    )
-                                )
-                                .build()
-                            );
-                        }
-                    }
-                    else
-                    {
-                        throw new ApiRcException(ApiCallRcImpl
-                            .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "Connection path property invalid.")
-                            .setCause("The key '" + key + "' is invalid.")
-                            .build()
-                        );
-                    }
-                }
-            }
-
-            Props props = getProps(rscConn);
             List<String> keysIgnored = new ArrayList<>();
             keysIgnored.add(ApiConsts.NAMESPC_CONNECTION_PATHS + "/");
 
@@ -237,18 +191,15 @@ class CtrlRscConnectionApiCallHandler
                 apiCallRcs,
                 LinStorObject.RSC_CONN,
                 overrideProps,
-                getProps(rscConn),
-                ApiConsts.FAIL_ACC_DENIED_RSC_CONN,
-                keysIgnored
-            );
-            notifyStlts = ctrlPropsHelper.remove(
-                apiCallRcs,
-                LinStorObject.RSC_CONN,
-                props,
                 deletePropKeys,
                 deletePropNamespaces,
-                keysIgnored
-            ) || notifyStlts;
+                getProps(rscConn),
+                ApiConsts.FAIL_ACC_DENIED_RSC_CONN,
+                keysIgnored,
+                keysIgnored,
+                Collections.emptyMap(),
+                PropsCheckTarget.forRscConn(rscConn)
+            );
 
             ctrlTransactionHelper.commit();
 

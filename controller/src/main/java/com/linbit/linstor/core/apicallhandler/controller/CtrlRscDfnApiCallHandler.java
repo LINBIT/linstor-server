@@ -32,6 +32,7 @@ import com.linbit.linstor.core.apicallhandler.controller.autoplacer.Autoplacer;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.EncryptionHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDefinitionUtils;
 import com.linbit.linstor.core.apicallhandler.controller.utils.SatelliteResourceStateDrbdUtils;
@@ -307,16 +308,12 @@ public class CtrlRscDfnApiCallHandler
                 context.getObjRefs().put(ApiConsts.KEY_RSC_DFN, rscDfn.getName().displayValue);
             }
 
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
             ctrlPropsHelper.fillProperties(
                 responses,
                 LinStorObject.RSC_DFN,
                 props,
                 ctrlPropsHelper.getProps(rscDfn),
-                ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
-                prefixesIgnoringWhitelistCheck
+                ApiConsts.FAIL_ACC_DENIED_RSC_DFN
             );
 
             List<VolumeDefinition> createdVlmDfns = vlmDfnHandler.createVlmDfns(responses, rscDfn, volDescrMap);
@@ -520,9 +517,6 @@ public class CtrlRscDfnApiCallHandler
             {
                 Props rscDfnProps = ctrlPropsHelper.getProps(rscDfn);
 
-                List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-                prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
                 List<Flux<ApiCallRc>> specialPropFluxes = new ArrayList<>();
                 Map<String, PropertyChangedListener> propsChangedListeners = propsChangeListenerBuilder.get()
                     .buildPropsChangedListeners(rscDfn, specialPropFluxes);
@@ -533,19 +527,14 @@ public class CtrlRscDfnApiCallHandler
                     apiCallRcs,
                     LinStorObject.RSC_DFN,
                     overrideProps,
-                    rscDfnProps,
-                    ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
-                    prefixesIgnoringWhitelistCheck,
-                    propsChangedListeners
-                ) || notifyStlts;
-                notifyStlts = ctrlPropsHelper.remove(
-                    apiCallRcs,
-                    LinStorObject.RSC_DFN,
-                    rscDfnProps,
                     deletePropKeys,
                     deletePropNamespaces,
-                    prefixesIgnoringWhitelistCheck,
-                    propsChangedListeners
+                    rscDfnProps,
+                    ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    propsChangedListeners,
+                    PropsCheckTarget.withoutObject()
                 ) || notifyStlts;
 
                 autoFlux = autoFlux.concatWith(
@@ -1529,9 +1518,6 @@ public class CtrlRscDfnApiCallHandler
 
             if (!overrideProps.isEmpty() || !deletePropKeys.isEmpty() || !deleteNamespaces.isEmpty())
             {
-                List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-                prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
                 // ExactSize check
                 @Nullable String exactSizeValue = overrideProps.get(
                     ApiConsts.NAMESPC_DRBD_OPTIONS + "/" + ApiConsts.KEY_DRBD_EXACT_SIZE
@@ -1556,17 +1542,14 @@ public class CtrlRscDfnApiCallHandler
                     responses,
                     LinStorObject.RSC_DFN,
                     overrideProps,
-                    clonedRscDfnProps,
-                    ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
-                    prefixesIgnoringWhitelistCheck
-                );
-                ctrlPropsHelper.remove(
-                    responses,
-                    LinStorObject.RSC_DFN,
-                    clonedRscDfnProps,
                     deletePropKeys,
                     deleteNamespaces,
-                    prefixesIgnoringWhitelistCheck
+                    clonedRscDfnProps,
+                    ApiConsts.FAIL_ACC_DENIED_RSC_DFN,
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    Collections.emptyMap(),
+                    PropsCheckTarget.withoutObject()
                 );
             }
 

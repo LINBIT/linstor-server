@@ -35,4 +35,6 @@ public interface SystemConfRepository
     Props getCtrlConfForChange();
 
     ReadOnlyProps getStltConfForView();
+
+    Props getStltConfForChange();
 }

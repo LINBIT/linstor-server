@@ -253,6 +253,12 @@ public class ReadOnlyPropsImpl implements Props
     }
 
     @Override
+    public Set<String> getDirtyKeys()
+    {
+        return propsMap.getDirtyKeys();
+    }
+
+    @Override
     public boolean hasTransMgr()
     {
         return propsMap.hasTransMgr();

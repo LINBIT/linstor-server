@@ -16,6 +16,7 @@ import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlPropsHelper.PropertyChangedListener;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
@@ -264,9 +265,6 @@ public class CtrlVlmGrpApiCallHandler
         );
         try
         {
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
             VolumeGroup vlmGrp = ctrlApiDataLoader.loadVlmGrp(rscGrpNameStr, vlmNrInt);
 
             Map<String, PropertyChangedListener> propsChangedListeners = propsChangeListenerBuilder.get()
@@ -277,20 +275,15 @@ public class CtrlVlmGrpApiCallHandler
                 apiCallRcs,
                 LinStorObject.VLM_DFN,
                 overrideProps,
-                props,
-                ApiConsts.FAIL_ACC_DENIED_VLM_GRP,
-                prefixesIgnoringWhitelistCheck,
-                propsChangedListeners
-            );
-            notifyStlts = ctrlPropsHelper.remove(
-                apiCallRcs,
-                LinStorObject.VLM_DFN,
-                props,
                 deletePropKeys,
                 deleteNamespaces,
-                prefixesIgnoringWhitelistCheck,
-                propsChangedListeners
-            ) || notifyStlts;
+                props,
+                ApiConsts.FAIL_ACC_DENIED_VLM_GRP,
+                Collections.emptyList(),
+                Collections.emptyList(),
+                propsChangedListeners,
+                PropsCheckTarget.withoutObject()
+            );
 
             PairNonNull<Set<VolumeGroup.Flags>, Set<VolumeGroup.Flags>> pair = FlagsHelper
                 .extractFlagsToEnableOrDisable(
@@ -408,16 +401,12 @@ public class CtrlVlmGrpApiCallHandler
                 vlmGrpApiRef.getFlags()
             );
 
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
             ctrlPropsHelper.fillProperties(
                 responses,
                 LinStorObject.VLM_DFN,
                 vlmGrpApiRef.getProps(),
                 getVlmGrpProps(vlmGrp),
-                ApiConsts.FAIL_ACC_DENIED_VLM_GRP,
-                prefixesIgnoringWhitelistCheck
+                ApiConsts.FAIL_ACC_DENIED_VLM_GRP
             );
         }
         catch (Exception | ImplementationError exc)

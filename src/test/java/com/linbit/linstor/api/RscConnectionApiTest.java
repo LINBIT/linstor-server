@@ -22,6 +22,7 @@ import com.linbit.linstor.event.EventSerializerDescriptor;
 import com.linbit.linstor.event.WatchStore;
 import com.linbit.linstor.event.serializer.EventSerializer;
 import com.linbit.linstor.netcom.Peer;
+import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.satellitestate.SatelliteState;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
@@ -220,6 +221,25 @@ public class RscConnectionApiTest extends ApiTestBase
     }
 
     @Test
+    public void crtWithPathProps() throws Exception
+    {
+        enterScope();
+        evaluateTest(
+            new CreateRscConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED, // props set
+                ApiConsts.CREATED
+            )
+                .setProp(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .setProp(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+
+        ResourceConnection rscConn = getRscConn();
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(pathKey(TEST_NODE_A))).isEqualTo(TEST_NET_IF);
+        assertThat(rscConn.getProps().getProp(pathKey(TEST_NODE_B))).isEqualTo(TEST_NET_IF);
+    }
+
+    @Test
     public void crtSecondExists() throws Exception
     {
         enterScope();
@@ -406,6 +426,119 @@ public class RscConnectionApiTest extends ApiTestBase
         );
     }
 
+    @Test
+    public void modPathPropOnlyOneNode() throws Exception
+    {
+        evaluateTest(
+            new ModifyRscConnCall(ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+        );
+
+        // the implicitly created connection is rolled back
+        assertThat(getRscConn()).isNull();
+    }
+
+    @Test
+    public void modPathPropAfterRejectedPath() throws Exception
+    {
+        evaluateTest(
+            new ModifyRscConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(AUX_KEY, "value")
+        );
+
+        evaluateTest(
+            new ModifyRscConnCall(ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(ApiConsts.NAMESPC_CONNECTION_PATHS + "/path2/" + TEST_NODE_A, TEST_NET_IF)
+        );
+
+        // the rejected path must not block later modifications
+        evaluateTest(
+            new ModifyRscConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+    }
+
+    @Test
+    public void modPathPropDeleteOneNode() throws Exception
+    {
+        evaluateTest(
+            new ModifyRscConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+
+        evaluateTest(
+            new ModifyRscConnCall(ApiConsts.FAIL_INVLD_PROP)
+                .deleteProp(pathKey(TEST_NODE_A))
+        );
+
+        ResourceConnection rscConn = getRscConn();
+        assertThat(rscConn).isNotNull();
+        assertThat(rscConn.getProps().getProp(pathKey(TEST_NODE_A))).isEqualTo(TEST_NET_IF);
+        assertThat(rscConn.getProps().getProp(pathKey(TEST_NODE_B))).isEqualTo(TEST_NET_IF);
+    }
+
+    @Test
+    public void modPathPropDeleteBothNodes() throws Exception
+    {
+        evaluateTest(
+            new ModifyRscConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey(TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey(TEST_NODE_B), TEST_NET_IF)
+        );
+
+        evaluateTest(
+            new ModifyRscConnCall(
+                ApiConsts.MASK_DEL | ApiConsts.DELETED,
+                ApiConsts.MODIFIED
+            )
+                .deleteProp(pathKey(TEST_NODE_A))
+                .deleteProp(pathKey(TEST_NODE_B))
+        );
+
+        assertThat(getRscConn().getProps().isEmpty()).isTrue();
+    }
+
+    @Test
+    public void modPathPropDeletePathNamespaceKeepsOtherPath() throws Exception
+    {
+        evaluateTest(
+            new ModifyRscConnCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED,
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(pathKey("path1", TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey("path1", TEST_NODE_B), TEST_NET_IF)
+                .overrideProps(pathKey("path2", TEST_NODE_A), TEST_NET_IF)
+                .overrideProps(pathKey("path2", TEST_NODE_B), TEST_NET_IF)
+        );
+
+        evaluateTest(
+            new ModifyRscConnCall(ApiConsts.MODIFIED)
+                .deleteNamespace(ApiConsts.NAMESPC_CONNECTION_PATHS + "/path1")
+        );
+
+        Props props = getRscConn().getProps();
+        assertThat(props.getProp(pathKey("path1", TEST_NODE_A))).isNull();
+        assertThat(props.getProp(pathKey("path1", TEST_NODE_B))).isNull();
+        assertThat(props.getProp(pathKey("path2", TEST_NODE_A))).isEqualTo(TEST_NET_IF);
+        assertThat(props.getProp(pathKey("path2", TEST_NODE_B))).isEqualTo(TEST_NET_IF);
+        assertThat(props.size()).isEqualTo(2);
+    }
+
     /*
      * delete tests (eagerly executed, need the testScope)
      */
@@ -446,7 +579,12 @@ public class RscConnectionApiTest extends ApiTestBase
 
     private static String pathKey(String nodeName)
     {
-        return ApiConsts.NAMESPC_CONNECTION_PATHS + "/path1/" + nodeName;
+        return pathKey("path1", nodeName);
+    }
+
+    private static String pathKey(String pathName, String nodeName)
+    {
+        return ApiConsts.NAMESPC_CONNECTION_PATHS + "/" + pathName + "/" + nodeName;
     }
 
     private class CreateRscConnCall extends AbsApiCallTester

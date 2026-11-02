@@ -1,6 +1,6 @@
 package com.linbit.linstor.core.apicallhandler.controller;
 
-import com.linbit.InvalidNameException;
+import com.linbit.ImplementationError;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCallRc;
 import com.linbit.linstor.api.ApiCallRcImpl;
@@ -9,6 +9,8 @@ import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.StorPoolHelper;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
+import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.ApiSuccessUtils;
@@ -17,10 +19,10 @@ import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.apicallhandler.response.ResponseConverter;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.StorPool;
-import com.linbit.linstor.core.objects.remotes.AbsRemote;
-import com.linbit.linstor.core.objects.remotes.EbsRemote;
 import com.linbit.linstor.core.repository.StorPoolDefinitionRepository;
+import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.ReadOnlyProps;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.locks.LockGuardFactory;
@@ -136,32 +138,6 @@ public class CtrlStorPoolCrtApiCallHandler
             String modifiedNameStr = sharedStorPoolNameStr;
             switch (deviceProviderKindRef)
             {
-                case EBS_INIT:
-                {
-                    String ebsRemoteName = storPoolPropsMap.get(
-                        ApiConsts.NAMESPC_STORAGE_DRIVER + "/" + ApiConsts.NAMESPC_EBS + "/" + ApiConsts.KEY_REMOTE
-                    );
-                    if (ebsRemoteName == null || ebsRemoteName.isEmpty())
-                    {
-                        throw new ApiRcException(
-                            ApiCallRcImpl.simpleEntry(
-                                ApiConsts.FAIL_INVLD_PROP,
-                                "Invalid EBS remote name: '" + ebsRemoteName + "'"
-                            )
-                        );
-                    }
-                    AbsRemote remote = dataLoader.loadRemote(ebsRemoteName);
-                    if (!(remote instanceof EbsRemote))
-                    {
-                        throw new ApiRcException(
-                            ApiCallRcImpl.simpleEntry(
-                                ApiConsts.FAIL_INVLD_PROP,
-                                "Remote '" + ebsRemoteName + "' is not an EBS remote"
-                            )
-                        );
-                    }
-                    break;
-                }
                 case EBS_TARGET:
                 {
                     Node node = dataLoader.loadNode(nodeNameStr);
@@ -184,6 +160,7 @@ public class CtrlStorPoolCrtApiCallHandler
                             "nice try :)"
                         )
                     );
+                case EBS_INIT: // fall-through, checked by CtrlPropsChecker
                 case DISKLESS: // fall-through
                 case FILE: // fall-through
                 case FILE_THIN: // fall-through
@@ -217,33 +194,31 @@ public class CtrlStorPoolCrtApiCallHandler
                     String.format("Storage driver %s does not support shared volumes", deviceProviderKindRef.name())
                 ));
             }
-            // check if specified preferred network interface exists
-            ctrlPropsHelper.checkPrefNic(
-                storPool.getNode(),
-                storPoolPropsMap.get(ApiConsts.KEY_STOR_POOL_PREF_NIC),
-                ApiConsts.MASK_STOR_POOL
-            );
-            ctrlPropsHelper.checkPrefNic(
-                storPool.getNode(),
-                storPoolPropsMap.get(ApiConsts.NAMESPC_NVME + "/" + ApiConsts.KEY_PREF_NIC),
-                ApiConsts.MASK_STOR_POOL
-            );
-            // check if specified "outside address" network interface exists
-            ctrlPropsHelper.checkPrefOutsideAddress(
-                storPool.getNode(),
-                storPoolPropsMap.get(
-                    ApiConsts.NAMESPC_LINSTOR_DRBD + "/" + ApiConsts.KEY_DRBD_OUTSIDE_ADDRESS
-                ),
-                ApiConsts.MASK_STOR_POOL
-            );
-
-            ctrlPropsHelper.fillProperties(
-                responses,
-                LinStorObject.STOR_POOL,
-                storPoolPropsMap, ctrlPropsHelper.getProps(storPool),
-                ApiConsts.FAIL_ACC_DENIED_STOR_POOL,
-                Collections.singletonList(ApiConsts.NAMESPC_SED + ReadOnlyProps.PATH_SEPARATOR)
-            );
+            try
+            {
+                ctrlPropsHelper.fillProperties(
+                    responses,
+                    LinStorObject.STOR_POOL,
+                    storPoolPropsMap,
+                    Collections.emptySet(),
+                    Collections.emptySet(),
+                    ctrlPropsHelper.getProps(storPool),
+                    ApiConsts.FAIL_ACC_DENIED_STOR_POOL,
+                    Collections.singletonList(ApiConsts.NAMESPC_SED + ReadOnlyProps.PATH_SEPARATOR),
+                    Collections.emptyList(),
+                    Collections.emptyMap(),
+                    PropsCheckTarget.forStorPool(storPool)
+                );
+            }
+            catch (InvalidKeyException exc)
+            {
+                // nothing is deleted while creating the storage pool
+                throw new ImplementationError(exc);
+            }
+            catch (DatabaseException exc)
+            {
+                throw new ApiDatabaseException(exc);
+            }
 
             updateStorPoolDfnMap(storPool);
 
@@ -275,15 +250,6 @@ public class CtrlStorPoolCrtApiCallHandler
             flux = Flux
                 .<ApiCallRc>just(responses)
                 .concatWith(updateResponses);
-        }
-        catch (InvalidNameException exc)
-        {
-            ApiCallRc.RcEntry errorRc = ApiCallRcImpl.simpleEntry(
-                ApiConsts.FAIL_INVLD_STOR_POOL_NAME,
-                exc.getMessage());
-
-            responseConverter.addWithOp(responses, context, errorRc);
-            flux = Flux.<ApiCallRc>just(responses).concatWith(onError);
         }
         catch (ApiRcException apiExc)
         {

@@ -19,6 +19,7 @@ import static com.linbit.linstor.propscon.CommonPropsTestUtils.generateValues;
 import static com.linbit.linstor.propscon.CommonPropsTestUtils.glue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -430,6 +431,27 @@ public class PropsContainerTest extends GenericDbBase
         assertNotNull(ns);
         assertEquals(1, ns.size());
         assertFalse(ns.iterateNamespaces().hasNext());
+    }
+
+    @Test
+    public void testDirtyKeys() throws Throwable
+    {
+        root.clear();
+        root.setProp("a", "a");
+        root.setProp("ns/b", "b");
+        root.setProp("ns/c", "c");
+        transMgrProvider.get().commit();
+        assertTrue(root.getDirtyKeys().isEmpty());
+
+        root.setProp("a", "changed");
+        root.removeProp("ns/b");
+        root.setProp("ns/d", "d");
+        assertEquals(new HashSet<>(Arrays.asList("a", "ns/b", "ns/d")), root.getDirtyKeys());
+        // relative to the namespace
+        assertEquals(new HashSet<>(Arrays.asList("b", "d")), root.getNamespace("ns").getDirtyKeys());
+
+        transMgrProvider.get().rollback();
+        assertTrue(root.getDirtyKeys().isEmpty());
     }
 
     @Test

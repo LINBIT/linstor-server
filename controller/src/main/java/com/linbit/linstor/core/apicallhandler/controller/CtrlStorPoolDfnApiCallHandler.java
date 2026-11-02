@@ -12,6 +12,7 @@ import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
@@ -186,14 +187,18 @@ class CtrlStorPoolDfnApiCallHandler
             Props props = getProps(storPoolDfn);
 
             notifyStlts = ctrlPropsHelper.fillProperties(
-                apiCallRcs, LinStorObject.STOR_POOL_DFN, overrideProps,
-                getProps(storPoolDfn), ApiConsts.FAIL_ACC_DENIED_STOR_POOL_DFN);
-            notifyStlts = ctrlPropsHelper.remove(
                 apiCallRcs,
                 LinStorObject.STOR_POOL_DFN,
-                props,
+                overrideProps,
                 deletePropKeys,
-                deletePropNamespaces) || notifyStlts;
+                deletePropNamespaces,
+                props,
+                ApiConsts.FAIL_ACC_DENIED_STOR_POOL_DFN,
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.emptyMap(),
+                PropsCheckTarget.withoutObject()
+            );
 
             ctrlTransactionHelper.commit();
 

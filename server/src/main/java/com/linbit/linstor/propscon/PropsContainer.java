@@ -911,6 +911,21 @@ public class PropsContainer extends AbsTransactionObject implements Props
         return !hasTransMgr() && isDirty();
     }
 
+    @Override
+    public Set<String> getDirtyKeys()
+    {
+        String path = getPath();
+        Set<String> dirtyKeys = new TreeSet<>();
+        for (String key : rootContainer.cachedPropMap.keySet())
+        {
+            if (key.startsWith(path))
+            {
+                dirtyKeys.add(key.substring(path.length()));
+            }
+        }
+        return dirtyKeys;
+    }
+
     private void cache(String key, String value)
     {
         if (!rootContainer.cachedPropMap.containsKey(key))

@@ -18,6 +18,7 @@ import com.linbit.linstor.core.apicallhandler.controller.autoplacer.Autoplacer;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.EncryptionHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
@@ -183,27 +184,15 @@ public class CtrlStorPoolApiCallHandler
                 apiCallRcs,
                 LinStorObject.STOR_POOL,
                 overrideProps,
+                deletePropKeys,
+                deletePropNamespaces,
                 props,
                 ApiConsts.FAIL_ACC_DENIED_STOR_POOL,
                 Collections.singletonList(ApiConsts.NAMESPC_SED + ReadOnlyProps.PATH_SEPARATOR),
-                propsChangedListeners
-            ) || notifyStlts;
-            notifyStlts = ctrlPropsHelper.remove(
-                apiCallRcs,
-                LinStorObject.STOR_POOL,
-                props,
-                deletePropKeys,
-                deletePropNamespaces,
                 Collections.emptyList(),
-                propsChangedListeners
+                propsChangedListeners,
+                PropsCheckTarget.forStorPool(storPool)
             ) || notifyStlts;
-
-            // check if specified preferred network interface exists
-            ctrlPropsHelper.checkPrefNic(
-                    storPool.getNode(),
-                    overrideProps.get(ApiConsts.KEY_STOR_POOL_PREF_NIC),
-                    ApiConsts.MASK_STOR_POOL
-            );
 
             ctrlTransactionHelper.commit();
 
@@ -238,27 +227,6 @@ public class CtrlStorPoolApiCallHandler
     private void checkProps(Map<String, String> overrideProps, StorPool storPool)
         throws InvalidNameException, LinStorException
     {
-        // check if specified preferred network interface exists
-        ctrlPropsHelper.checkPrefNic(
-            storPool.getNode(),
-            overrideProps.get(ApiConsts.KEY_STOR_POOL_PREF_NIC),
-            ApiConsts.MASK_STOR_POOL
-        );
-        ctrlPropsHelper.checkPrefNic(
-            storPool.getNode(),
-            overrideProps.get(ApiConsts.NAMESPC_NVME + "/" + ApiConsts.KEY_PREF_NIC),
-            ApiConsts.MASK_STOR_POOL
-        );
-
-        // check if specified "outside address" network interface exists
-        ctrlPropsHelper.checkPrefOutsideAddress(
-            storPool.getNode(),
-            overrideProps.get(
-                ApiConsts.NAMESPC_LINSTOR_DRBD + "/" + ApiConsts.KEY_DRBD_OUTSIDE_ADDRESS
-            ),
-            ApiConsts.MASK_STOR_POOL
-        );
-
         for (Map.Entry<String, String> entry : overrideProps.entrySet())
         {
             if (entry.getKey().startsWith(ApiConsts.NAMESPC_SED + ReadOnlyProps.PATH_SEPARATOR))

@@ -8,11 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Controller: checks EBS tags against the AWS limits, and the EBS remote of a storage pool also on modify
+- Controller: rejects unknown network interfaces also when creating nodes and resources
+
 ### Fixed
 
 - A failed request that had set new properties no longer leaves an empty node connection behind until restart
 - Log ids now stay the same for a whole request, also after satellite answers, instead of being reused by later
   REST requests; satellites log incoming controller requests with the controller's log id
+- Node and resource connections reject changes that would leave a connection path with only one of its two nodes
+- Resource connections can be created with connection paths
 
 ## [1.36.0-beta.1] - 2026-11-16
 

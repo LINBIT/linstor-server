@@ -10,15 +10,13 @@ import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdater;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.ApiSuccessUtils;
 import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.apicallhandler.response.ResponseConverter;
 import com.linbit.linstor.core.apis.NodeConnectionApi;
-import com.linbit.linstor.core.identifier.NetInterfaceName;
-import com.linbit.linstor.core.identifier.NodeName;
-import com.linbit.linstor.core.objects.NetInterface;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.NodeConnection;
 import com.linbit.linstor.core.repository.NodeRepository;
@@ -39,27 +37,18 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import reactor.core.publisher.Flux;
 
 @Singleton
 public class CtrlNodeConnectionApiCallHandler
 {
-    private static final String PATTERN_PATH_PATH_NAME = "pathname";
-    private static final String PATTERN_PATH_NODE_NAME = "nodename";
-    private static final Pattern PATTERN_PATH = Pattern.compile(
-        "^" + ApiConsts.NAMESPC_CONNECTION_PATHS + "/(?<" + PATTERN_PATH_PATH_NAME + ">[^/]+)/(?<" +
-            PATTERN_PATH_NODE_NAME + ">[^/]+)$"
-    );
-
     private final ErrorReporter errorReporter;
     private final CtrlTransactionHelper ctrlTransactionHelper;
     private final CtrlPropsHelper ctrlPropsHelper;
@@ -263,71 +252,20 @@ public class CtrlNodeConnectionApiCallHandler
                     );
                 }
 
-                Props props = getProps(nodeConn);
-
-                for (Entry<String, String> entry : overrideProps.entrySet())
-                {
-                    String key = entry.getKey();
-                    Matcher matcher = PATTERN_PATH.matcher(key);
-                    if (matcher.find())
-                    {
-                        String nodeName = matcher.group(PATTERN_PATH_NODE_NAME);
-                        if (!nodeName.equals(nodeName1) && !nodeName.equals(nodeName2))
-                        {
-                            throw new ApiRcException(
-                                ApiCallRcImpl
-                                    .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "Connection path node unknown.")
-                                    .setCause("The node name '" + nodeName + "' is unknown.")
-                                    .build()
-                            );
-                        }
-                        // now check that the interface name are correct/existing
-                        Node node = nodeConn.getNode(new NodeName(nodeName));
-                        NetInterface netInterface = node.getNetInterface(
-                            new NetInterfaceName(entry.getValue())
-                        );
-                        if (netInterface == null)
-                        {
-                            throw new ApiRcException(
-                                ApiCallRcImpl
-                                    .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "NetInterface for node unknown.")
-                                    .setCause(
-                                        String.format(
-                                            "The Netinterface '%s' is not known for node '%s'",
-                                            entry.getValue(),
-                                            nodeName
-                                        )
-                                    )
-                                    .build()
-                            );
-                        }
-                    }
-                    else if (key.startsWith(ApiConsts.NAMESPC_CONNECTION_PATHS + "/"))
-                    {
-                        throw new ApiRcException(
-                            ApiCallRcImpl
-                                .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "Connection path property invalid.")
-                                .setCause("The key '" + entry + "' is invalid.")
-                                .build()
-                        );
-                    }
-                }
-
+                List<String> keysIgnored = new ArrayList<>();
+                keysIgnored.add(ApiConsts.NAMESPC_CONNECTION_PATHS + "/");
                 ctrlPropsHelper.fillProperties(
                     responses,
                     LinStorObject.NODE_CONN,
                     overrideProps,
-                    props,
-                    ApiConsts.FAIL_ACC_DENIED_NODE_CONN,
-                    new ArrayList<>(Arrays.asList(ApiConsts.NAMESPC_CONNECTION_PATHS + "/"))
-                );
-                ctrlPropsHelper.remove(
-                    responses,
-                    LinStorObject.NODE_CONN,
-                    props,
                     deletePropKeys,
                     deletePropNamespaces,
-                    new ArrayList<>(Arrays.asList(ApiConsts.NAMESPC_CONNECTION_PATHS + "/"))
+                    getProps(nodeConn),
+                    ApiConsts.FAIL_ACC_DENIED_NODE_CONN,
+                    keysIgnored,
+                    keysIgnored,
+                    Collections.emptyMap(),
+                    PropsCheckTarget.forNodeConn(nodeConn)
                 );
 
                 ctrlTransactionHelper.commit();

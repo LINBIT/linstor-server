@@ -78,4 +78,10 @@ public class SystemConfRepositoryImpl implements SystemConfRepository
         return new ReadOnlyPropsImpl(stltConf);
     }
 
+    @Override
+    public Props getStltConfForChange()
+    {
+        return stltConf;
+    }
+
 }

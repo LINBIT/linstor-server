@@ -9,6 +9,7 @@ import com.linbit.linstor.api.ApiCallRcImpl;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdater;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
@@ -28,6 +29,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 
+import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -165,10 +167,15 @@ class CtrlVlmConnectionApiCallHandler
                 responses,
                 LinStorObject.VLM_CONN,
                 overrideProps,
-                getProps(vlmConn),
-                ApiConsts.FAIL_ACC_DENIED_VLM_CONN);
-            notifyStlts = ctrlPropsHelper.remove(
-                responses, LinStorObject.VLM_CONN, props, deletePropKeys, deletePropNamespaces) || notifyStlts;
+                deletePropKeys,
+                deletePropNamespaces,
+                props,
+                ApiConsts.FAIL_ACC_DENIED_VLM_CONN,
+                Collections.emptyList(),
+                Collections.emptyList(),
+                Collections.emptyMap(),
+                PropsCheckTarget.withoutObject()
+            );
 
             ctrlTransactionHelper.commit();
 

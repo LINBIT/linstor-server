@@ -261,6 +261,67 @@ public class NodeApiTest extends ApiTestBase
     }
 
     @Test
+    public void crtPrefNicOfNewNetIf() throws Exception
+    {
+        evaluateTest(
+            new CreateNodeCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED, // props set
+                ApiConsts.CREATED,
+                ApiConsts.WARN_NOT_CONNECTED
+            )
+                .setProps(ApiConsts.KEY_STOR_POOL_PREF_NIC, "tcp0")
+                .expectStltConnectingAttempt(false)
+        );
+        assertThat(nodesMap.get(new NodeName("TestNode")).getProps().getProp(ApiConsts.KEY_STOR_POOL_PREF_NIC))
+            .isEqualTo("tcp0");
+    }
+
+    @Test
+    public void crtPrefNicUnknown() throws Exception
+    {
+        evaluateTest(
+            new CreateNodeCall(ApiConsts.MASK_ERROR | ApiConsts.FAIL_INVLD_PROP)
+                .setProps(ApiConsts.KEY_STOR_POOL_PREF_NIC, "nope")
+        );
+        assertThat(nodesMap.get(new NodeName("TestNode"))).isNull();
+    }
+
+    @Test
+    public void modEbsTags() throws Exception
+    {
+        String tagsNamespace = ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/";
+        evaluateTest(
+            new ModifyNodeCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED, // props set
+                ApiConsts.MODIFIED
+            )
+                .overrideProps(tagsNamespace + "team", "storage")
+        );
+        assertThat(testNode.getProps().getProp(tagsNamespace + "team")).isEqualTo("storage");
+
+        evaluateTest(
+            new ModifyNodeCall(ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(tagsNamespace + "aws:team", "storage")
+        );
+        assertThat(testNode.getProps().getProp(tagsNamespace + "aws:team")).isNull();
+
+        evaluateTest(
+            new ModifyNodeCall(ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(tagsNamespace + "team", "v".repeat(257))
+        );
+        assertThat(testNode.getProps().getProp(tagsNamespace + "team")).isEqualTo("storage");
+
+        evaluateTest(
+            new ModifyNodeCall(
+                ApiConsts.MASK_DEL | ApiConsts.DELETED, // props deleted
+                ApiConsts.MODIFIED
+            )
+                .deleteProp(tagsNamespace + "team")
+        );
+        assertThat(testNode.getProps().getProp(tagsNamespace + "team")).isNull();
+    }
+
+    @Test
     public void modInvalidProp() throws Exception
     {
         evaluateTest(

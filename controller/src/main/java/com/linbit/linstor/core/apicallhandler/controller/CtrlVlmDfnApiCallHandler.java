@@ -284,9 +284,6 @@ class CtrlVlmDfnApiCallHandler
             Props vlmDfnProps = getVlmDfnProps(vlmDfn);
             Map<String, String> propsMap = vlmDfnProps.map();
 
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
             @Nullable String clearPassphrase = vlmDfnApiRef.passphrase();
             // store user passphrase encrypted in properties
             @Nullable String encPassphrase = clearPassphrase != null ?
@@ -302,8 +299,7 @@ class CtrlVlmDfnApiCallHandler
                 LinStorObject.VLM_DFN,
                 vlmDfnApiRef.getVlmDfn().getProps(),
                 vlmDfnProps,
-                ApiConsts.FAIL_ACC_DENIED_VLM_DFN,
-                prefixesIgnoringWhitelistCheck
+                ApiConsts.FAIL_ACC_DENIED_VLM_DFN
             );
 
             if (vlmDfnProps.getProp(ApiConsts.KEY_DRBD_CURRENT_GI, ApiConsts.NAMESPC_DRBD_OPTIONS) == null)

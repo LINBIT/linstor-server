@@ -8,6 +8,7 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlStorPoolApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlStorPoolCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
+import com.linbit.linstor.core.identifier.NetInterfaceName;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.StorPoolName;
 import com.linbit.linstor.core.objects.Node;
@@ -15,6 +16,7 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
+import com.linbit.linstor.core.types.LsIpAddress;
 import com.linbit.linstor.event.EventSerializerDescriptor;
 import com.linbit.linstor.event.WatchStore;
 import com.linbit.linstor.event.serializer.EventSerializer;
@@ -50,6 +52,7 @@ public class StorPoolApiTest extends ApiTestBase
 {
     private static final String TEST_NODE_NAME = "TestSatellite";
     private static final String TEST_SP_NAME = "TestStorPool";
+    private static final String TEST_NET_IF = "TestNetIf";
     private static final String TEST_RSC_NAME = "TestRsc";
 
     @Inject
@@ -359,6 +362,28 @@ public class StorPoolApiTest extends ApiTestBase
         assertThat(testNode.getStorPool(testStorPoolName)).isNull();
     }
 
+    @Test
+    public void spCrtPrefNicUnknown() throws Exception
+    {
+        evaluateTest(
+            new CreateStorPoolCall(ApiConsts.MASK_ERROR | ApiConsts.FAIL_INVLD_PROP)
+                .prop(ApiConsts.KEY_STOR_POOL_PREF_NIC, TEST_NET_IF)
+        );
+
+        assertThat(testNode.getStorPool(testStorPoolName)).isNull();
+    }
+
+    @Test
+    public void spCrtEbsInitWithoutRemote() throws Exception
+    {
+        evaluateTest(
+            new CreateStorPoolCall(ApiConsts.FAIL_INVLD_PROP)
+                .setProviderKind(DeviceProviderKind.EBS_INIT)
+        );
+
+        assertThat(testNode.getStorPool(testStorPoolName)).isNull();
+    }
+
     /*
      * storage pool modify tests (flux based)
      */
@@ -388,6 +413,81 @@ public class StorPoolApiTest extends ApiTestBase
                 .deleteProp(auxKey)
         );
         assertThat(testNode.getStorPool(testStorPoolName).getProps().getProp(auxKey)).isNull();
+    }
+
+    @Test
+    public void spModPrefNic() throws Exception
+    {
+        createStorPool();
+
+        evaluateTest(
+            new ModifyStorPoolCall(ApiConsts.MASK_ERROR | ApiConsts.FAIL_INVLD_PROP)
+                .overrideProps(ApiConsts.KEY_STOR_POOL_PREF_NIC, TEST_NET_IF)
+        );
+        assertThat(testNode.getStorPool(testStorPoolName).getProps().getProp(ApiConsts.KEY_STOR_POOL_PREF_NIC))
+            .isNull();
+
+        createNetInterface();
+        evaluateTest(
+            new ModifyStorPoolCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED, // props set
+                ApiConsts.MODIFIED,
+                ApiConsts.MODIFIED // satellite update
+            )
+                .overrideProps(ApiConsts.KEY_STOR_POOL_PREF_NIC, TEST_NET_IF)
+        );
+        assertThat(testNode.getStorPool(testStorPoolName).getProps().getProp(ApiConsts.KEY_STOR_POOL_PREF_NIC))
+            .isEqualTo(TEST_NET_IF);
+    }
+
+    @Test
+    public void spModPrefNicDelete() throws Exception
+    {
+        createStorPool();
+        createNetInterface();
+        modPrefNic(ApiConsts.KEY_STOR_POOL_PREF_NIC);
+
+        evaluateTest(
+            new ModifyStorPoolCall(
+                ApiConsts.MASK_DEL | ApiConsts.DELETED, // props deleted
+                ApiConsts.MODIFIED,
+                ApiConsts.MODIFIED // satellite update
+            )
+                .deleteProp(ApiConsts.KEY_STOR_POOL_PREF_NIC)
+        );
+        assertThat(testNode.getStorPool(testStorPoolName).getProps().getProp(ApiConsts.KEY_STOR_POOL_PREF_NIC))
+            .isNull();
+    }
+
+    @Test
+    public void spModPrefNicDeleteNamespace() throws Exception
+    {
+        createStorPool();
+        createNetInterface();
+        String nvmePrefNicKey = ApiConsts.NAMESPC_NVME + "/" + ApiConsts.KEY_PREF_NIC;
+        modPrefNic(nvmePrefNicKey);
+
+        evaluateTest(
+            new ModifyStorPoolCall(
+                ApiConsts.MODIFIED,
+                ApiConsts.MODIFIED // satellite update
+            )
+                .deleteNamespace(ApiConsts.NAMESPC_NVME)
+        );
+        assertThat(testNode.getStorPool(testStorPoolName).getProps().getProp(nvmePrefNicKey)).isNull();
+    }
+
+    private void modPrefNic(String key) throws Exception
+    {
+        evaluateTest(
+            new ModifyStorPoolCall(
+                ApiConsts.MASK_CRT | ApiConsts.CREATED, // props set
+                ApiConsts.MODIFIED,
+                ApiConsts.MODIFIED // satellite update
+            )
+                .overrideProps(key, TEST_NET_IF)
+        );
+        assertThat(testNode.getStorPool(testStorPoolName).getProps().getProp(key)).isEqualTo(TEST_NET_IF);
     }
 
     @Test
@@ -477,6 +577,19 @@ public class StorPoolApiTest extends ApiTestBase
             Collections.emptyMap()
         );
         assertThat(rc.hasErrors()).isFalse();
+        leaveScope();
+    }
+
+    private void createNetInterface() throws Exception
+    {
+        enterScope();
+        netInterfaceFactory.create(
+            testNode,
+            new NetInterfaceName(TEST_NET_IF),
+            new LsIpAddress("10.0.0.1"),
+            null,
+            null
+        );
         leaveScope();
     }
 
@@ -718,6 +831,12 @@ public class StorPoolApiTest extends ApiTestBase
             providerKind = providerKindRef;
             return this;
         }
+
+        public CreateStorPoolCall prop(String key, String value)
+        {
+            props.put(key, value);
+            return this;
+        }
     }
 
     private class ModifyStorPoolCall extends AbsApiCallTester
@@ -783,6 +902,12 @@ public class StorPoolApiTest extends ApiTestBase
         public ModifyStorPoolCall deleteProp(String key)
         {
             deletePropKeys.add(key);
+            return this;
+        }
+
+        public ModifyStorPoolCall deleteNamespace(String namespace)
+        {
+            deletePropNamespaces.add(namespace);
             return this;
         }
     }

@@ -4,6 +4,8 @@ import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.transaction.TransactionObject;
 
+import java.util.Set;
+
 /**
  * Common interface for Containers that hold linstor property maps
  *
@@ -37,4 +39,9 @@ public interface Props extends TransactionObject, ReadOnlyProps
     void clear() throws DatabaseException;
 
     void delete() throws DatabaseException;
+
+    /**
+     * Returns the keys (relative to this container) that were set or removed since the last commit or rollback
+     */
+    Set<String> getDirtyKeys();
 }

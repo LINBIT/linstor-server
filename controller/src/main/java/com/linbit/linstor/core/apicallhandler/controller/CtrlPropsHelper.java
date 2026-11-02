@@ -1,7 +1,6 @@
 package com.linbit.linstor.core.apicallhandler.controller;
 
 import com.linbit.ImplementationError;
-import com.linbit.InvalidNameException;
 import com.linbit.SizeSpecParser;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.annotation.Nullable;
@@ -10,9 +9,10 @@ import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.api.prop.WhitelistProps;
 import com.linbit.linstor.core.apicallhandler.controller.autoplacer.Autoplacer;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.CtrlPropsChecker;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
-import com.linbit.linstor.core.identifier.NetInterfaceName;
 import com.linbit.linstor.core.objects.KeyValueStore;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
@@ -58,6 +58,7 @@ public class CtrlPropsHelper
 
     private final WhitelistProps propsWhiteList;
     private final SystemConfRepository systemConfRepository;
+    private final CtrlPropsChecker propsChecker;
 
     public static String causeInvalidPropKey(String key)
     {
@@ -67,48 +68,14 @@ public class CtrlPropsHelper
     @Inject
     public CtrlPropsHelper(
         WhitelistProps propsWhiteListRef,
-        SystemConfRepository systemConfRepositoryRef
+        SystemConfRepository systemConfRepositoryRef,
+        CtrlPropsChecker propsCheckerRef
     )
     {
         propsWhiteList = propsWhiteListRef;
         systemConfRepository = systemConfRepositoryRef;
+        propsChecker = propsCheckerRef;
     }
-
-    public void checkPrefNic(Node node, String prefNic, long maskObj)
-        throws InvalidNameException
-    {
-        checkSpecialNic(node, prefNic, maskObj, false);
-    }
-
-    public void checkPrefOutsideAddress(Node node, String outsideAddress, long maskObj)
-        throws InvalidNameException
-    {
-        checkSpecialNic(node, outsideAddress, maskObj, true);
-    }
-
-    private void checkSpecialNic(
-        Node node,
-        String specialNic,
-        long maskObj,
-        boolean allowEmptyString
-    )
-        throws InvalidNameException
-    {
-        if (specialNic != null && !(specialNic.isEmpty() && allowEmptyString))
-        {
-            if (node.getNetInterface(new NetInterfaceName(specialNic)) == null)
-            {
-                throw new ApiRcException(
-                    ApiCallRcImpl.simpleEntry(
-                        ApiConsts.MASK_ERROR | maskObj | ApiConsts.FAIL_INVLD_PROP,
-                        "The network interface '" + specialNic + "' of node '" + node.getName() +
-                            "' does not exist!"
-                    )
-                );
-            }
-        }
-    }
-
 
     public ReadOnlyProps getCtrlPropsForView()
     {
@@ -291,7 +258,8 @@ public class CtrlPropsHelper
     }
 
     /**
-     * Fills the target property container with values from source properties after whitelist validation.
+     * Fills the target property container with values from source properties after whitelist validation and runs the
+     * {@link CtrlPropsChecker} checks that do not need the object owning the properties.
      *
      * @param apiCallRc For success/error messages
      * @param linstorObj What type of linstor obj the props should be checked(whitelist)
@@ -312,9 +280,109 @@ public class CtrlPropsHelper
         Map<String, PropertyChangedListener> propsChangedListenersRef
     )
     {
+        return fillProperties(
+            apiCallRc,
+            linstorObj,
+            sourceProps,
+            targetProps,
+            failAccDeniedRc,
+            ignoredKeysRef,
+            propsChangedListenersRef,
+            PropsCheckTarget.withoutObject()
+        );
+    }
+
+    /**
+     * Like {@link #fillProperties(ApiCallRcImpl, LinStorObject, Map, Props, long, List, Map)}, but runs the checks
+     * of the given target.
+     */
+    public boolean fillProperties(
+        ApiCallRcImpl apiCallRc,
+        LinStorObject linstorObj,
+        Map<String, String> sourceProps,
+        Props targetProps,
+        long failAccDeniedRc,
+        List<String> ignoredKeysRef,
+        Map<String, PropertyChangedListener> propsChangedListenersRef,
+        PropsCheckTarget checkTarget
+    )
+    {
+        boolean propsModified = setProps(
+            apiCallRc,
+            linstorObj,
+            sourceProps,
+            targetProps,
+            ignoredKeysRef,
+            propsChangedListenersRef,
+            propsChecker.getWildcardNamespaces(linstorObj)
+        );
+        propsChecker.check(checkTarget, linstorObj, targetProps);
+        return propsModified;
+    }
+
+    /**
+     * Sets and deletes the given properties after whitelist validation, and afterwards runs the {@link
+     * CtrlPropsChecker} checks of the target on the resulting properties.
+     *
+     * @param ignoredKeysRef key prefixes to ignore for the whitelist check of the set properties
+     * @param ignoredDeleteKeysRef key prefixes to ignore for the whitelist check of the deleted properties
+     *
+     * @return true if properties were changed, otherwise false
+     */
+    public boolean fillProperties(
+        ApiCallRcImpl apiCallRc,
+        LinStorObject linstorObj,
+        Map<String, String> sourceProps,
+        Collection<String> deletePropKeys,
+        Collection<String> deleteNamespaces,
+        Props targetProps,
+        long failAccDeniedRc,
+        List<String> ignoredKeysRef,
+        List<String> ignoredDeleteKeysRef,
+        Map<String, PropertyChangedListener> propsChangedListenersRef,
+        PropsCheckTarget checkTarget
+    )
+        throws InvalidKeyException, DatabaseException
+    {
+        List<String> wildcardNamespaces = propsChecker.getWildcardNamespaces(linstorObj);
+        boolean propsModified = setProps(
+            apiCallRc,
+            linstorObj,
+            sourceProps,
+            targetProps,
+            ignoredKeysRef,
+            propsChangedListenersRef,
+            wildcardNamespaces
+        );
+        propsModified = removeProps(
+            apiCallRc,
+            linstorObj,
+            targetProps,
+            deletePropKeys,
+            deleteNamespaces,
+            ignoredDeleteKeysRef,
+            propsChangedListenersRef,
+            wildcardNamespaces
+        ) || propsModified;
+
+        propsChecker.check(checkTarget, linstorObj, targetProps);
+        return propsModified;
+    }
+
+    private boolean setProps(
+        ApiCallRcImpl apiCallRc,
+        LinStorObject linstorObj,
+        Map<String, String> sourceProps,
+        Props targetProps,
+        List<String> ignoredKeysRef,
+        Map<String, PropertyChangedListener> propsChangedListenersRef,
+        List<String> wildcardNamespaces
+    )
+    {
         boolean propsModified = false;
         ArrayList<String> ignoredKeys = new ArrayList<>(ignoredKeysRef);
         ignoredKeys.add(ApiConsts.NAMESPC_AUXILIARY + "/");
+        ignoredKeys.addAll(wildcardNamespaces);
 
         for (Map.Entry<String, String> entry : sourceProps.entrySet())
         {
@@ -360,7 +428,7 @@ public class CtrlPropsHelper
                 }
                 catch (InvalidKeyException exc)
                 {
-                    if (key.startsWith(ApiConsts.NAMESPC_AUXILIARY + "/"))
+                    if (isWildcardKey(key, wildcardNamespaces))
                     {
                         throw new ApiRcException(ApiCallRcImpl
                             .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "Invalid key: " + key)
@@ -377,7 +445,7 @@ public class CtrlPropsHelper
                 }
                 catch (InvalidValueException exc)
                 {
-                    if (key.startsWith(ApiConsts.NAMESPC_AUXILIARY + "/"))
+                    if (isWildcardKey(key, wildcardNamespaces))
                     {
                         throw new ApiRcException(ApiCallRcImpl
                             .entryBuilder(ApiConsts.FAIL_INVLD_PROP, "Invalid value: " + value)
@@ -429,6 +497,19 @@ public class CtrlPropsHelper
         return propsModified;
     }
 
+    /**
+     * Keys the whitelist does not know, so an invalid key or value is the user's fault
+     */
+    private static boolean isWildcardKey(String key, List<String> wildcardNamespaces)
+    {
+        boolean ret = key.startsWith(ApiConsts.NAMESPC_AUXILIARY + "/");
+        for (String namespace : wildcardNamespaces)
+        {
+            ret |= key.startsWith(namespace);
+        }
+        return ret;
+    }
+
     public void addModifyDeleteUnconditional(
         Props props,
         Map<String, String> overrideProps,
@@ -444,68 +525,27 @@ public class CtrlPropsHelper
         removeUnconditional(props, deletePropKeys, deleteNamespaces);
     }
 
-    public boolean remove(
-        ApiCallRcImpl apiCallRc,
-        LinStorObject linstorObj,
-        Props props,
-        Collection<String> deletePropKeys,
-        Collection<String> deleteNamespaces
-    )
-        throws InvalidKeyException, DatabaseException
-    {
-        return remove(
-            apiCallRc,
-            linstorObj,
-            props,
-            deletePropKeys,
-            deleteNamespaces,
-            Collections.emptyList(),
-            Collections.emptyMap()
-        );
-    }
-
-    public boolean remove(
-        ApiCallRcImpl apiCallRc,
-        LinStorObject linstorObj,
-        Props props,
-        Collection<String> deletePropKeys,
-        Collection<String> deleteNamespaces,
-        List<String> ignoredKeysRef
-    )
-        throws InvalidKeyException, DatabaseException
-    {
-        return remove(
-            apiCallRc,
-            linstorObj,
-            props,
-            deletePropKeys,
-            deleteNamespaces,
-            ignoredKeysRef,
-            new HashMap<>()
-        );
-    }
-
     /**
      * Remove a key from the property container
      *
-     *
      * @return true if a key was removed, otherwise false (e.g. key didn't exists at all)
-     *
      */
-    public boolean remove(
+    private boolean removeProps(
         ApiCallRcImpl apiCallRc,
         LinStorObject linstorObj,
         Props props,
         Collection<String> deletePropKeys,
         Collection<String> deleteNamespaces,
         List<String> ignoredKeysRef,
-        Map<String, PropertyChangedListener> propsChangedListenersRef
+        Map<String, PropertyChangedListener> propsChangedListenersRef,
+        List<String> wildcardNamespaces
     )
         throws InvalidKeyException, DatabaseException
     {
         boolean propsModified = false;
         ArrayList<String> ignoredKeys = new ArrayList<>(ignoredKeysRef);
         ignoredKeys.add(ApiConsts.NAMESPC_AUXILIARY + "/");
+        ignoredKeys.addAll(wildcardNamespaces);
 
         for (String key : deletePropKeys)
         {

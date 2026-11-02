@@ -18,6 +18,7 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlPropsHelper.Propert
 import com.linbit.linstor.core.apicallhandler.controller.helpers.EncryptionHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.controller.utils.SatelliteResourceStateDrbdUtils;
 import com.linbit.linstor.core.apicallhandler.controller.utils.VolumeDefinitionResizeCheckUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
@@ -222,35 +223,26 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
 
         Props vlmDfnProps = getVlmDfnProps(vlmDfn);
 
-        List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-        prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
         boolean changedEbsPropsWithAction = propChangeCausingEbsAction(vlmDfnProps, overrideProps);
 
         List<Flux<ApiCallRc>> specialPropFluxes = new ArrayList<>();
         Map<String, PropertyChangedListener> propsChangedListeners = propsChangeListenerBuilder.get()
             .buildPropsChangedListeners(vlmDfn, specialPropFluxes);
 
-        notifyStlts = ctrlPropsHelper.fillProperties(
-            responses,
-            LinStorObject.VLM_DFN,
-            overrideProps,
-            vlmDfnProps,
-            ApiConsts.FAIL_ACC_DENIED_VLM_DFN,
-            prefixesIgnoringWhitelistCheck,
-            propsChangedListeners
-        ) || notifyStlts;
-
         try
         {
-            notifyStlts = ctrlPropsHelper.remove(
+            notifyStlts = ctrlPropsHelper.fillProperties(
                 responses,
                 LinStorObject.VLM_DFN,
-                vlmDfnProps,
+                overrideProps,
                 deletePropKeys,
                 Collections.emptyList(),
-                prefixesIgnoringWhitelistCheck,
-                propsChangedListeners
+                vlmDfnProps,
+                ApiConsts.FAIL_ACC_DENIED_VLM_DFN,
+                Collections.emptyList(),
+                Collections.emptyList(),
+                propsChangedListeners,
+                PropsCheckTarget.withoutObject()
             ) || notifyStlts;
         }
         catch (DatabaseException exc)
@@ -585,6 +577,10 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
         return hasEbsResource;
     }
 
+    /*
+     * Not part of CtrlPropsChecker on purpose: besides rejecting a change within the EBS cooldown period, this also
+     * starts a new cooldown period, and the checker must not change anything.
+     */
     private void ensureAllowedEbsAction(
         VolumeDefinition vlmDfnRef,
         boolean sizeChangesRef,

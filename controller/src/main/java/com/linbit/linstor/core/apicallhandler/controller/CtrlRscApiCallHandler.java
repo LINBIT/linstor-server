@@ -17,6 +17,7 @@ import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoH
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.ResourceList;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.ApiSuccessUtils;
@@ -188,43 +189,18 @@ public class CtrlRscApiCallHandler
 
             Props props = ctrlPropsHelper.getProps(rsc);
 
-            // check if specified preferred network interface exists
-            ctrlPropsHelper.checkPrefNic(
-                rsc.getNode(),
-                overrideProps.get(ApiConsts.KEY_STOR_POOL_PREF_NIC),
-                ApiConsts.MASK_RSC
-            );
-            ctrlPropsHelper.checkPrefNic(
-                rsc.getNode(),
-                overrideProps.get(ApiConsts.NAMESPC_NVME + "/" + ApiConsts.KEY_PREF_NIC),
-                ApiConsts.MASK_RSC
-            );
-            // check if specified "outside address" network interface exists
-            ctrlPropsHelper.checkPrefOutsideAddress(
-                rsc.getNode(),
-                overrideProps.get(
-                    ApiConsts.NAMESPC_LINSTOR_DRBD + "/" + ApiConsts.KEY_DRBD_OUTSIDE_ADDRESS
-                ),
-                ApiConsts.MASK_RSC
-            );
-
             notifyStlts = ctrlPropsHelper.fillProperties(
                 apiCallRcs,
                 LinStorObject.RSC,
                 overrideProps,
+                deletePropKeys,
+                deletePropNamespacesRef,
                 props,
                 ApiConsts.FAIL_ACC_DENIED_RSC,
                 Collections.emptyList(),
-                propsChangedListeners
-            ) || notifyStlts;
-            notifyStlts = ctrlPropsHelper.remove(
-                apiCallRcs,
-                LinStorObject.RSC,
-                props,
-                deletePropKeys,
-                deletePropNamespacesRef,
                 Collections.emptyList(),
-                propsChangedListeners
+                propsChangedListeners,
+                PropsCheckTarget.forRsc(rsc)
             ) || notifyStlts;
 
             String autoDiskfulKey = ApiConsts.NAMESPC_DRBD_OPTIONS + "/" + ApiConsts.KEY_DRBD_AUTO_DISKFUL;

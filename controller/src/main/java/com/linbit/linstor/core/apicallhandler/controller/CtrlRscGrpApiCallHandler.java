@@ -40,6 +40,7 @@ import com.linbit.linstor.core.apicallhandler.controller.autoplacer.Autoplacer;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.EncryptionHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.PropsChangedListenerBuilder;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
 import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDefinitionUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiException;
@@ -251,9 +252,6 @@ public class CtrlRscGrpApiCallHandler
 
             ResourceGroup rscGrp = createResourceGroup(rscGrpPojoRef);
 
-            List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-            prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
             checkProps(rscGrpPojoRef.getProps());
 
             ctrlPropsHelper.fillProperties(
@@ -261,8 +259,7 @@ public class CtrlRscGrpApiCallHandler
                 LinStorObject.RSC_DFN,
                 rscGrpPojoRef.getProps(),
                 rscGrp.getProps(),
-                ApiConsts.FAIL_ACC_DENIED_RSC_GRP,
-                prefixesIgnoringWhitelistCheck
+                ApiConsts.FAIL_ACC_DENIED_RSC_GRP
             );
 
             List<VolumeGroup> createdVlmGrps = ctrlVlmGrpApiCallHandler.createVlmGrps(
@@ -601,9 +598,6 @@ public class CtrlRscGrpApiCallHandler
 
             if (!overrideProps.isEmpty() || !deletePropKeysRef.isEmpty() || !deleteNamespacesRef.isEmpty())
             {
-                List<String> prefixesIgnoringWhitelistCheck = new ArrayList<>();
-                prefixesIgnoringWhitelistCheck.add(ApiConsts.NAMESPC_EBS + "/" + ApiConsts.NAMESPC_TAGS + "/");
-
                 List<Flux<ApiCallRc>> specialPropFluxes = new ArrayList<>();
                 Map<String, PropertyChangedListener> propsChangedListeners = propsChangeListenerBuilder.get()
                     .buildPropsChangedListeners(rscGrpData, specialPropFluxes);
@@ -613,19 +607,14 @@ public class CtrlRscGrpApiCallHandler
                     apiCallRcs,
                     LinStorObject.RSC_DFN,
                     overrideProps,
-                    rscGrpProps,
-                    ApiConsts.FAIL_ACC_DENIED_RSC_GRP,
-                    prefixesIgnoringWhitelistCheck,
-                    propsChangedListeners
-                ) || notifyStlts;
-                notifyStlts = ctrlPropsHelper.remove(
-                    apiCallRcs,
-                    LinStorObject.RSC_DFN,
-                    rscGrpProps,
                     deletePropKeysRef,
                     deleteNamespacesRef,
-                    prefixesIgnoringWhitelistCheck,
-                    propsChangedListeners
+                    rscGrpProps,
+                    ApiConsts.FAIL_ACC_DENIED_RSC_GRP,
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    propsChangedListeners,
+                    PropsCheckTarget.withoutObject()
                 ) || notifyStlts;
 
                 reRunAutoPlace = reRunAutoPlace.concatWith(
