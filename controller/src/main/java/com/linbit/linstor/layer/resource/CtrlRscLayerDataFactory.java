@@ -179,6 +179,10 @@ public class CtrlRscLayerDataFactory
                 exc
             );
         }
+        catch (ApiRcException exc)
+        {
+            throw exc; // just pass it through so we keep .skipErrorReport and similar settings
+        }
         catch (Exception exc)
         {
             throw new ApiRcException(
@@ -274,6 +278,10 @@ public class CtrlRscLayerDataFactory
                 ),
                 exc
             );
+        }
+        catch (ApiRcException exc)
+        {
+            throw exc; // just pass it through so we keep .skipErrorReport and similar settings
         }
         catch (Exception exc)
         {
