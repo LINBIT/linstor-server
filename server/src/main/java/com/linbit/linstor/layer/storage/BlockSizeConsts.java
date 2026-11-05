@@ -15,6 +15,16 @@ public class BlockSizeConsts
     public static final long DFLT_SPECIAL_PHY_IO_SIZE = (1L << 12);
 
     /*
+     * Logical block size, aka logical_block_size constants
+     */
+    /** Minimum value for logical_block_size */
+    public static final long MIN_LOG_BLK_SIZE   = (1L << 9);
+    /** Default value for logical_block_size, within [MIN_LOG_BLK_SIZE, MAX_LOG_BLK_SIZE] */
+    public static final long DFLT_LOG_BLK_SIZE  = (1L << 9);
+    /** Maximum value for logical_block_size. Far above what Linux supports, only a sanity limit. */
+    public static final long MAX_LOG_BLK_SIZE   = (1L << 20);
+
+    /*
      * Discard Granularity, aka discard_granularity constants
      */
     /**

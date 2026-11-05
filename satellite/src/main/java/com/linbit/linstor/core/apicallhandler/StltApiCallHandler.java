@@ -414,7 +414,7 @@ public class StltApiCallHandler
                      * unintentional DRBD downgrade)
                      */
                     checkLayersForExtToolsSupport(rsc.getLayerData());
-                    rscHandler.applyChanges(rsc);
+                    rscHandler.applyChanges(rsc, true);
                 }
 
                 for (SnapshotPojo snapshot : snapshots)
@@ -1152,7 +1152,7 @@ public class StltApiCallHandler
             {
                 if (rscPojo != null)
                 {
-                    rscHandler.applyChanges(rscPojo);
+                    rscHandler.applyChanges(rscPojo, false);
                     checkForAlreadyKnownResources(rscPojo, false);
                 }
                 else

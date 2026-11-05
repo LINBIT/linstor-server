@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   This made "rg qsi" and the autoplacer reject pools that still had free space.
 - Fixed linstor-to-linstor backup shipping with IPv6 addresses. Note that S3 in combination with IPv6 addresses must
   use path-style
+- Satellite: retroactively run 'drbdsetup forget-peer' for occupied peer-slots that LINSTOR does not know about. This
+  cleanup is skipped for DRBD kernel versions 9.2.20 and 9.3.4
 
 ## [1.36.0-beta.1] - 2026-11-16
 

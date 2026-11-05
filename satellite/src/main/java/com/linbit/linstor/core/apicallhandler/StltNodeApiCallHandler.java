@@ -30,7 +30,11 @@ import com.linbit.linstor.layer.storage.lvm.utils.LvmUtils;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.propscon.ReadOnlyProps;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
+import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
+import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.transaction.manager.TransactionMgr;
+import com.linbit.linstor.utils.layer.LayerRscUtils;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -110,7 +114,9 @@ public class StltNodeApiCallHandler
                 List<Resource> rscToDelete = removedNode.streamResources().collect(Collectors.toList());
                 for (Resource rsc : rscToDelete)
                 {
-                    rscToDeleteNames.add(rsc.getResourceDefinition().getName());
+                    ResourceDefinition rscDfn = rsc.getResourceDefinition();
+                    rscToDeleteNames.add(rscDfn.getName());
+                    enableRunForgetPeersOnLocalRsc(rscDfn);
                     rsc.delete();
                 }
                 removedNode.delete();
@@ -127,6 +133,25 @@ public class StltNodeApiCallHandler
         {
             // TODO: kill connection?
             errorReporter.reportError(exc);
+        }
+    }
+
+    private void enableRunForgetPeersOnLocalRsc(ResourceDefinition rscDfnRef)
+    {
+        @Nullable Resource localRsc = rscDfnRef.getResource(controllerPeerConnector.getLocalNodeName());
+        if (localRsc != null)
+        { // not sure why we should not have a local resource...
+            Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
+                localRsc.getLayerData(),
+                DeviceLayerKind.DRBD
+            );
+            for (AbsRscLayerObject<Resource> absRscLayerData : drbdRscDataSet)
+            {
+                if (absRscLayerData instanceof DrbdRscData<Resource> drbdRscData)
+                {
+                    drbdRscData.setRunForgetPeers(true);
+                }
+            }
         }
     }
 

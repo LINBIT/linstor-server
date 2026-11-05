@@ -22,6 +22,7 @@ import com.linbit.linstor.core.types.TcpPortNumber;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.dbdrivers.interfaces.LayerDrbdRscDatabaseDriver;
 import com.linbit.linstor.dbdrivers.interfaces.LayerDrbdVlmDatabaseDriver;
+import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.numberpool.DynamicNumberPool;
 import com.linbit.linstor.propscon.ReadOnlyProps;
 import com.linbit.linstor.stateflags.StateFlags;
@@ -79,6 +80,13 @@ public class DrbdRscData<RSC extends AbsResource<RSC>>
     private boolean failed = false;
     private boolean isPrimary;
     private boolean isSuspended = false;
+    // true by default so that every resource gets checked after a fullsync and even after they just got created
+    // since the metadata might have already existed, or the resource was restored from a snapshot
+    private boolean runForgetPeers = true;
+    /** Tracks if {@link #failedForgetPeerReportId} was set. Since a few {@link ErrorReporter} implementations might
+     * return {@code null} as a report ID, we additionally track the status via this boolean */
+    private boolean wasFailedForgetPeerAlreadyReported;
+    private @Nullable String failedForgetPeerReportId;
 
     public DrbdRscData(
         int rscLayerIdRef,
@@ -517,6 +525,37 @@ public class DrbdRscData<RSC extends AbsResource<RSC>>
     public void setIsSuspended(boolean isSuspendedRef)
     {
         isSuspended = isSuspendedRef;
+    }
+
+    public void setRunForgetPeers(boolean runForgetPeersRef)
+    {
+        runForgetPeers = runForgetPeersRef;
+        if (!runForgetPeersRef)
+        {
+            wasFailedForgetPeerAlreadyReported = false;
+            failedForgetPeerReportId = null;
+        }
+    }
+
+    public boolean isRunForgetPeers()
+    {
+        return runForgetPeers;
+    }
+
+    public boolean wasFailedForgetPeerAlreadyReported()
+    {
+        return wasFailedForgetPeerAlreadyReported;
+    }
+
+    public void setFailedForgetPeerReportId(@Nullable String reportErrorRef)
+    {
+        wasFailedForgetPeerAlreadyReported = true;
+        failedForgetPeerReportId = reportErrorRef;
+    }
+
+    public @Nullable String getFailedForgetPeerReportId()
+    {
+        return failedForgetPeerReportId;
     }
 
     @Override

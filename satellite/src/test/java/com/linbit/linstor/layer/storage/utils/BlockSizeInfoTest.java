@@ -21,6 +21,7 @@ public class BlockSizeInfoTest
 {
     private static final String DISC_GRAN = "discard_granularity";
     private static final String PHY_BLK_SIZE = "physical_block_size";
+    private static final String LOG_BLK_SIZE = "logical_block_size";
     private static final long DFLT = 7;
 
     @Rule
@@ -40,6 +41,7 @@ public class BlockSizeInfoTest
         Path vdc = devices.resolve("pci0/virtio2/block/vdc");
         writeFile(vdc.resolve("queue/" + DISC_GRAN), "512\n");
         writeFile(vdc.resolve("queue/" + PHY_BLK_SIZE), "4096\n");
+        writeFile(vdc.resolve("queue/" + LOG_BLK_SIZE), "512\n");
         writeFile(vdc.resolve("vdc1/partition"), "1\n");
         addBlockDevice("vdc", vdc);
         addBlockDevice("vdc1", vdc.resolve("vdc1"));
@@ -77,6 +79,20 @@ public class BlockSizeInfoTest
     {
         assertEquals(512, getSize("vdc", DISC_GRAN));
         assertEquals(4096, getSize("vdc", PHY_BLK_SIZE));
+    }
+
+    @Test
+    public void logicalBlockSizeIsNotThePhysicalOne()
+    {
+        assertEquals(512, getSize("vdc", LOG_BLK_SIZE));
+        assertEquals(512, getSize("vdc1", LOG_BLK_SIZE));
+    }
+
+    @Test
+    public void logicalBlockSizeOfRegularFileIsTheDefault() throws IOException
+    {
+        // not a block device, so there is nothing in the real sysfs for it either
+        assertEquals(512, BlockSizeInfo.getLogicalBlockSize(tmp.newFile().toPath()));
     }
 
     @Test

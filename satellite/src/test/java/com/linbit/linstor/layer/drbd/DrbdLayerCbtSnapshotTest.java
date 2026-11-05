@@ -17,6 +17,7 @@ import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdEventPublisher;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdStateStore;
+import com.linbit.linstor.layer.drbd.helper.DrbdForgetUnknownPeers;
 import com.linbit.linstor.layer.drbd.resfiles.DrbdResourceFileUtils;
 import com.linbit.linstor.layer.drbd.utils.DrbdAdm;
 import com.linbit.linstor.layer.drbd.utils.DrbdAdm.CbtStatus;
@@ -86,6 +87,7 @@ public class DrbdLayerCbtSnapshotTest
             mock(DrbdResourceFileUtils.class),
             mock(DrbdStateStore.class),
             mock(DrbdEventPublisher.class),
+            mock(DrbdForgetUnknownPeers.class),
             mock(ErrorReporter.class),
             mock(CtrlStltSerializer.class),
             mock(ControllerPeerConnector.class),

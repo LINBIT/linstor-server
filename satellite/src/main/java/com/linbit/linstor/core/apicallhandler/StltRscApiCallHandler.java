@@ -41,7 +41,11 @@ import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.stateflags.FlagsHelper;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
+import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
+import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.transaction.manager.TransactionMgr;
+import com.linbit.linstor.utils.layer.LayerRscUtils;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -178,7 +182,7 @@ class StltRscApiCallHandler
         }
     }
 
-    public void applyChanges(RscPojo rscRawData)
+    public void applyChanges(RscPojo rscRawData, boolean forceEnableRunForgetPeersRef)
     {
         try
         {
@@ -193,6 +197,8 @@ class StltRscApiCallHandler
             ResourceGroup rscGrp = rscGrpApiCallHelper.mergeResourceGroup(
                 rscRawData.getRscDfnApi().getResourceGroup()
             );
+
+            boolean runForgetPeers = false;
 
             if (rscDfn == null)
             {
@@ -525,6 +531,7 @@ class StltRscApiCallHandler
 
                 if (!removedList.isEmpty())
                 {
+                    runForgetPeers = true;
                     errorReporter.logWarning(
                         "We know at least one resource the controller does not:\n   " +
                             removedList.stream()
@@ -592,6 +599,11 @@ class StltRscApiCallHandler
             cryptHelper.decryptVolumesAndDrives(false);
 
             transMgrProvider.get().commit();
+
+            if (runForgetPeers || forceEnableRunForgetPeersRef)
+            {
+                setRunForgetPeers(localRsc);
+            }
 
             Set<Resource.ResourceKey> devMgrNotifications = new TreeSet<>();
 
@@ -810,6 +822,19 @@ class StltRscApiCallHandler
     private boolean isRemoteRsc(Resource rsc)
     {
         return !rsc.getNode().getName().equals(controllerPeerConnector.getLocalNodeName());
+    }
+
+    private void setRunForgetPeers(Resource rscRef)
+    {
+        Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils
+            .getRscDataByLayer(rscRef.getLayerData(), DeviceLayerKind.DRBD);
+        for (AbsRscLayerObject<Resource> absRscLayerObject : drbdRscDataSet)
+        {
+            if (absRscLayerObject instanceof DrbdRscData<Resource> drbdRscData)
+            {
+                drbdRscData.setRunForgetPeers(true);
+            }
+        }
     }
 
     private void checkUuid(Node node, OtherRscPojo otherRsc)

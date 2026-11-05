@@ -49,6 +49,7 @@ import com.linbit.linstor.layer.drbd.drbdstate.DrbdStateTracker;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdVolume;
 import com.linbit.linstor.layer.drbd.drbdstate.NoInitialStateException;
 import com.linbit.linstor.layer.drbd.drbdstate.ResourceObserver;
+import com.linbit.linstor.layer.drbd.helper.DrbdForgetUnknownPeers;
 import com.linbit.linstor.layer.drbd.helper.DrbdadmAdjust;
 import com.linbit.linstor.layer.drbd.helper.ReadyForPrimaryNotifier;
 import com.linbit.linstor.layer.drbd.resfiles.ConfFileBuilder;
@@ -59,7 +60,6 @@ import com.linbit.linstor.layer.drbd.utils.MdSuperblockBuffer;
 import com.linbit.linstor.layer.drbd.utils.WindowsFirewall;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.InvalidKeyException;
-import com.linbit.linstor.propscon.InvalidValueException;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.StorageException;
@@ -111,6 +111,7 @@ public class DrbdLayer implements DeviceLayer
     private final DrbdResourceFileUtils drbdResFileUtils;
     private final DrbdStateStore drbdState;
     private final DrbdEventPublisher drbdEventPublisher;
+    private final DrbdForgetUnknownPeers drbdForgetUnknownPeers;
     private final ErrorReporter errorReporter;
     private final CtrlStltSerializer interComSerializer;
     private final ControllerPeerConnector controllerPeerConnector;
@@ -135,6 +136,7 @@ public class DrbdLayer implements DeviceLayer
         DrbdResourceFileUtils drbdResFileUtilsRef,
         DrbdStateStore drbdStateRef,
         DrbdEventPublisher drbdEventPublisherRef,
+        DrbdForgetUnknownPeers drbdForgetUnknownPeersRef,
         ErrorReporter errorReporterRef,
         CtrlStltSerializer interComSerializerRef,
         ControllerPeerConnector controllerPeerConnectorRef,
@@ -149,6 +151,7 @@ public class DrbdLayer implements DeviceLayer
         drbdResFileUtils = drbdResFileUtilsRef;
         drbdState = drbdStateRef;
         drbdEventPublisher = drbdEventPublisherRef;
+        drbdForgetUnknownPeers = drbdForgetUnknownPeersRef;
         errorReporter = errorReporterRef;
         interComSerializer = interComSerializerRef;
         controllerPeerConnector = controllerPeerConnectorRef;
@@ -803,13 +806,16 @@ public class DrbdLayer implements DeviceLayer
                         !isNodeIdStillInUse(otherRsc))
                     {
                         /*
-                         * If a peer is getting deleted, we issue a forget-peer (which requires
+                         * If a peer is getting deleted, we should issue a forget-peer (which requires
                          * a del-peer) so that the bitmap of that peer is reset to day0
                          *
                          * This gets important if a new node is created with a never seen node-id but we
                          * simply ran out of unused peer-slots (as those are already bound to old node-ids)
+                         *
+                         * Note that we only run del-peer here. The 'forget-peer' is left to
+                         * DrbdForgetUnknownPeers, which runs after the adjust and does not count a peer that is
+                         * being deleted as known.
                          */
-                        ExtCmdFailedException delPeerExc = null;
                         try
                         {
                             /*
@@ -834,104 +840,38 @@ public class DrbdLayer implements DeviceLayer
                         }
                         catch (ExtCmdFailedException exc)
                         {
-                            delPeerExc = exc;
+                            // we might not even have started this resource -> no peer we could
+                            // forget about
+                            DrbdResource drbdRscState;
+                            try
+                            {
+                                drbdRscState = drbdState.getDrbdResource(
+                                    drbdRscData.getSuffixedResourceName()
+                                );
+                                if (drbdRscState != null)
+                                {
+                                    DrbdConnection peerConnection = drbdRscState.getConnection(
+                                        otherRsc.getAbsResource().getNode().getName().displayValue
+                                    );
+                                    if (peerConnection != null)
+                                    {
+                                        throw exc;
+                                    } // else the connection seems to be already down. good enough for us
+                                }
+                            }
+                            catch (NoInitialStateException exc1)
+                            {
+                                ImplementationError implErr = new ImplementationError(exc1);
+                                implErr.addSuppressed(exc);
+                                throw implErr;
+                            }
                         }
                         if (!drbdRscData.getAbsResource().isDrbdDiskless())
                         {
-                            if (!skipDisk)
-                            {
-                                try
-                                {
-                                    drbdUtils.forgetPeer(otherRsc);
-                                    drbdRscData.setAdjustRequired(true);
-                                }
-                                catch (ExtCmdFailedException forgetPeerExc)
-                                {
-                                    if (!otherRsc.getAbsResource().isDrbdDiskless())
-                                    {
-                                        /*
-                                         * let us check our current version of the events2 stream.
-                                         * if the peer we just tried to delete does not exist, we should be fine
-                                         */
-                                        try
-                                        {
-                                            DrbdResource drbdRscState = drbdState.getDrbdResource(
-                                                drbdRscData.getSuffixedResourceName()
-                                            );
-                                            if (drbdRscState != null)
-                                            {
-                                                // we might not even have started this resource -> no peer we could
-                                                // forget about
-                                                DrbdConnection peerConnection = drbdRscState.getConnection(
-                                                    otherRsc.getAbsResource().getNode().getName().displayValue
-                                                );
-                                                if (peerConnection != null)
-                                                {
-                                                    throw delPeerExc != null ? delPeerExc : forgetPeerExc;
-                                                }
-                                                else
-                                                {
-                                                    // ignore the exceptions, the peer does not seem to exist
-                                                    // anymore
-                                                    errorReporter.logDebug(
-                                                        "del-peer and forget-peer failed, but we also failed " +
-                                                            "to find the specific peer. noop"
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        catch (NoInitialStateException exc)
-                                        {
-                                            throw new ImplementationError(exc);
-                                        }
-                                    }
-                                    else
-                                    {
-                                        /*
-                                         * instead of throwing any exception when the peer resource is diskless
-                                         * (which might happen with older DRBD versions), we simply log a warning to
-                                         * leave some trace of this behavior
-                                         */
-                                        errorReporter.logDebug(
-                                            "Ignoring error caused by forget-peer for a diskless resource"
-                                        );
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                /*
-                                 * we cannot call "drbdadm forget-peer" right now as that would also need to update
-                                 * metadata. Since skipDisk is currently enabled, we cannot access the metadata
-                                 * right now.
-                                 * Instead, we store the node-id in ApiConsts.NAMESPC_STLT+ "/" +
-                                 * InternalApiConsts.KEY_BACKUP_NODE_IDS_TO_RESET property so that a "forget-peer"
-                                 * is executed later while we can confirm the deletion of the peer-resource in the
-                                 * meantime
-                                 */
-                                Props rscProps = drbdRscData.getAbsResource().getProps();
-                                try
-                                {
-                                    String oldIds = rscProps.getPropWithDefault(
-                                        InternalApiConsts.KEY_DRBD_NODE_IDS_TO_RESET,
-                                        ApiConsts.NAMESPC_STLT + "/" + InternalApiConsts.NAMESPC_DRBD,
-                                        ""
-                                    );
-                                    String updatedIds = oldIds.isBlank() ?
-                                        "" :
-                                        oldIds + InternalApiConsts.KEY_BACKUP_NODE_ID_SEPERATOR;
-                                    updatedIds += Integer.toString(otherRsc.getNodeId().value);
-                                    rscProps.setProp(
-                                        InternalApiConsts.KEY_DRBD_NODE_IDS_TO_RESET,
-                                        updatedIds,
-                                        ApiConsts.NAMESPC_STLT + "/" + InternalApiConsts.NAMESPC_DRBD
-                                    );
-                                }
-                                catch (InvalidKeyException | InvalidValueException exc)
-                                {
-                                    throw new ImplementationError(exc);
-                                }
-                            }
+                            // do not try to run forget-peer here, since there are a few other things to consider
+                            // (like bad DRBD version). here we just set the boolean so that DrbdForgetUnknownPeers
+                            // can run the required checks and post-handling things
+                            drbdRscData.setRunForgetPeers(true);
                         }
                     }
                 }
@@ -951,6 +891,14 @@ public class DrbdLayer implements DeviceLayer
                         .withRetryOnResizeNotAllowedDuringResync(true)
                         .withRestoreResFileOnFailure(true)
                         .adjust();
+                }
+                else
+                {
+                    // we should still check our metadata if drbdRscData.isRunForgetPeers is enabled.
+                    // forgetUnknownPeers should only run into issues if there is still an unexpected DRBD-connection.
+                    // that however should have been reported by sh-list-adjustable and should have enabled
+                    // isAdjustRequired (aka the then case of this if/else)
+                    drbdForgetUnknownPeers.forgetUnknownPeersIfNeeded(drbdRscData);
                 }
 
                 if (drbdRscData.getAbsResource()
@@ -1010,7 +958,7 @@ public class DrbdLayer implements DeviceLayer
 
     private DrbdadmAdjust adjustBuilder(DrbdRscData<Resource> drbdRscDataRef)
     {
-        return new DrbdadmAdjust(errorReporter, drbdUtils, drbdResFileUtils, drbdRscDataRef);
+        return new DrbdadmAdjust(errorReporter, drbdUtils, drbdResFileUtils, drbdForgetUnknownPeers, drbdRscDataRef);
     }
 
     private void runPostInitializationIfNeeded(DrbdRscData<Resource> drbdRscDataRef)
@@ -1366,8 +1314,9 @@ public class DrbdLayer implements DeviceLayer
     private void updateRequiresAdjust(DrbdRscData<?> drbdRscData)
     {
         drbdRscData.setAdjustRequired(
-            adjustResourcesList == null || adjustResourcesList.contains(
-                drbdRscData.getResourceName().displayValue.toLowerCase()));
+            adjustResourcesList == null ||
+            adjustResourcesList.contains(drbdRscData.getResourceName().displayValue.toLowerCase())
+        );
     }
 
     private List<DrbdVlmData<Resource>> detachVolumesIfNecessary(DrbdRscData<Resource> drbdRscData)
@@ -1751,7 +1700,7 @@ public class DrbdLayer implements DeviceLayer
             MdSuperblockBuffer mdUtils = new MdSuperblockBuffer();
             try
             {
-                mdUtils.readObject(extCmdFactory, metaDiskPath, externalMd);
+                mdUtils.readObject(extCmdFactory, metaDiskPath, externalMd, false);
             }
             catch (IOException exc)
             {

@@ -5,12 +5,15 @@ import com.linbit.utils.MathUtils;
 import com.linbit.utils.SymbolicLinkResolver;
 
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.DFLT_DISC_GRAN;
+import static com.linbit.linstor.layer.storage.BlockSizeConsts.DFLT_LOG_BLK_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.DFLT_OPT_IO_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.DFLT_PHY_IO_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MAX_DISC_GRAN;
+import static com.linbit.linstor.layer.storage.BlockSizeConsts.MAX_LOG_BLK_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MAX_OPT_IO_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MAX_PHY_IO_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_DISC_GRAN;
+import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_LOG_BLK_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_OPT_IO_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_PHY_IO_SIZE;
 
@@ -26,6 +29,7 @@ public class BlockSizeInfo
     private static final Path SYS_CLASS_BLOCK = Path.of("/sys/class/block");
     private static final String QUEUE_DIR = "queue";
     private static final String PARTITION_FILE = "partition";
+    private static final String QUEUE_LOG_BLK_SIZE = "logical_block_size";
     private static final String QUEUE_PHY_BLK_SIZE = "physical_block_size";
     private static final String QUEUE_OPT_IO_SIZE = "optimal_io_size";
     private static final String QUEUE_DISC_GRAN = "discard_granularity";
@@ -63,6 +67,18 @@ public class BlockSizeInfo
     public static long getPhysicalBlockSize(final Path storageObjRef)
     {
         return getSize(storageObjRef, QUEUE_PHY_BLK_SIZE, DFLT_PHY_IO_SIZE, MIN_PHY_IO_SIZE, MAX_PHY_IO_SIZE);
+    }
+
+    /**
+     * Returns <code>/sys/class/block/.../queue/logical_block_size</code> of the given device. This is the unit the
+     * kernel requires for the offset and the length of O_DIRECT IO on that device.
+     *
+     * <p>DFLT_LOG_BLK_SIZE is returned if the value cannot be determined, for example because the given path is
+     * not a block device.</p>
+     */
+    public static long getLogicalBlockSize(final Path storageObjRef)
+    {
+        return getSize(storageObjRef, QUEUE_LOG_BLK_SIZE, DFLT_LOG_BLK_SIZE, MIN_LOG_BLK_SIZE, MAX_LOG_BLK_SIZE);
     }
 
     /**

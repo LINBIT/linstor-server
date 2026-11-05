@@ -38,6 +38,7 @@ public class DrbdadmAdjustTest
 
     private ErrorReporter errorReporter;
     private DrbdAdm drbdAdm;
+    private DrbdForgetUnknownPeers drbdForgetUnknownPeers;
     private DrbdResourceFileUtils resFileUtils;
     private DrbdRscData<Resource> rscData;
 
@@ -47,6 +48,7 @@ public class DrbdadmAdjustTest
     {
         errorReporter = Mockito.mock(ErrorReporter.class);
         drbdAdm = Mockito.mock(DrbdAdm.class);
+        drbdForgetUnknownPeers = Mockito.mock(DrbdForgetUnknownPeers.class);
         resFileUtils = Mockito.mock(DrbdResourceFileUtils.class);
         rscData = Mockito.mock(DrbdRscData.class);
 
@@ -67,7 +69,7 @@ public class DrbdadmAdjustTest
 
     private DrbdadmAdjust adjuster()
     {
-        return new DrbdadmAdjust(errorReporter, drbdAdm, resFileUtils, rscData);
+        return new DrbdadmAdjust(errorReporter, drbdAdm, resFileUtils, drbdForgetUnknownPeers, rscData);
     }
 
     private ExtCmdFailedException runExpectingFailure(DrbdadmAdjust adjust) throws StorageException

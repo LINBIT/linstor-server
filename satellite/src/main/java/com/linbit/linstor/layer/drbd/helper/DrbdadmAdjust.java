@@ -30,6 +30,7 @@ public class DrbdadmAdjust
     private final ErrorReporter errorReporter;
     private final DrbdResourceFileUtils drbdResFileUtils;
     private final DrbdAdm utils;
+    private final DrbdForgetUnknownPeers drbdForgetUnknownPeers;
     private final DrbdRscData<Resource> drbdRscData;
 
     private boolean restoreResFileOnFailure = false;
@@ -45,12 +46,14 @@ public class DrbdadmAdjust
         ErrorReporter errorReporterRef,
         DrbdAdm utilsRef,
         DrbdResourceFileUtils drbdResFileUtilsRef,
+        DrbdForgetUnknownPeers drbdForgetUnknownPeersRef,
         DrbdRscData<Resource> drbdRscDataRef
     )
     {
         errorReporter = errorReporterRef;
         utils = utilsRef;
         drbdResFileUtils = drbdResFileUtilsRef;
+        drbdForgetUnknownPeers = drbdForgetUnknownPeersRef;
         drbdRscData = drbdRscDataRef;
     }
 
@@ -85,6 +88,9 @@ public class DrbdadmAdjust
             }
         }
         while (retry);
+
+        // no retry, just check once
+        drbdForgetUnknownPeers.forgetUnknownPeersIfNeeded(drbdRscData);
     }
 
     /**

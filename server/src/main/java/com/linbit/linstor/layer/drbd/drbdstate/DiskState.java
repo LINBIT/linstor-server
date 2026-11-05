@@ -1,5 +1,7 @@
 package com.linbit.linstor.layer.drbd.drbdstate;
 
+import com.linbit.linstor.annotation.Nullable;
+
 public enum DiskState
 {
     DISKLESS(Consts.DS_LABEL_DISKLESS),
@@ -20,45 +22,22 @@ public enum DiskState
         diskLabel = label;
     }
 
-    public static DiskState parseDiskState(String label)
+    public static DiskState parseDiskState(@Nullable String label)
     {
-        DiskState result = DiskState.UNKNOWN;
-        switch (label)
+        return switch (label)
         {
-            case Consts.DS_LABEL_DISKLESS:
-                result = DiskState.DISKLESS;
-                break;
-            case Consts.DS_LABEL_ATTACHING:
-                result = DiskState.ATTACHING;
-                break;
-            case Consts.DS_LABEL_DETACHING:
-                result = DiskState.DETACHING;
-                break;
-            case Consts.DS_LABEL_FAILED:
-                result = DiskState.FAILED;
-                break;
-            case Consts.DS_LABEL_NEGOTIATING:
-                result = DiskState.NEGOTIATING;
-                break;
-            case Consts.DS_LABEL_INCONSISTENT:
-                result = DiskState.INCONSISTENT;
-                break;
-            case Consts.DS_LABEL_OUTDATED:
-                result = DiskState.OUTDATED;
-                break;
-            case Consts.DS_LABEL_CONSISTENT:
-                result = DiskState.CONSISTENT;
-                break;
-            case Consts.DS_LABEL_UP_TO_DATE:
-                result = DiskState.UP_TO_DATE;
-                break;
-            case Consts.DS_LABEL_UNKNOWN:
-                // fall-through
-            default:
-                // no-op
-                break;
-        }
-        return result;
+            case Consts.DS_LABEL_DISKLESS -> DiskState.DISKLESS;
+            case Consts.DS_LABEL_ATTACHING -> DiskState.ATTACHING;
+            case Consts.DS_LABEL_DETACHING -> DiskState.DETACHING;
+            case Consts.DS_LABEL_FAILED -> DiskState.FAILED;
+            case Consts.DS_LABEL_NEGOTIATING -> DiskState.NEGOTIATING;
+            case Consts.DS_LABEL_INCONSISTENT -> DiskState.INCONSISTENT;
+            case Consts.DS_LABEL_OUTDATED -> DiskState.OUTDATED;
+            case Consts.DS_LABEL_CONSISTENT -> DiskState.CONSISTENT;
+            case Consts.DS_LABEL_UP_TO_DATE -> DiskState.UP_TO_DATE;
+            case Consts.DS_LABEL_UNKNOWN -> DiskState.UNKNOWN;
+            case null, default -> DiskState.UNKNOWN;
+        };
     }
 
     @Override
