@@ -29,6 +29,8 @@ public abstract class AbsNoopSizeCalculator extends AbsLayerSizeCalculator<VlmPr
             {
                 childVlmData.setUsableSize(size);
                 updateAllocatedSizeFromUsableSize(childVlmData);
+                vlmDataRef.setUsableSize(childVlmData.getUsableSize());
+                vlmDataRef.setAllocatedSize(childVlmData.getUsableSize());
             }
         }
     }
@@ -48,6 +50,8 @@ public abstract class AbsNoopSizeCalculator extends AbsLayerSizeCalculator<VlmPr
             {
                 childVlmData.setAllocatedSize(size);
                 updateUsableSizeFromAllocatedSize(childVlmData);
+                vlmDataRef.setUsableSize(childVlmData.getUsableSize());
+                vlmDataRef.setAllocatedSize(childVlmData.getUsableSize());
             }
         }
     }

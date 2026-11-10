@@ -1,5 +1,6 @@
 package com.linbit.linstor.layer;
 
+import com.linbit.ImplementationError;
 import com.linbit.exceptions.InvalidSizeException;
 import com.linbit.linstor.PriorityProps;
 import com.linbit.linstor.annotation.Nullable;
@@ -126,11 +127,16 @@ public abstract class AbsCacheLayerSizeCalculator<VLM_DATA extends VlmLayerObjec
     )
         throws DatabaseException, InvalidSizeException
     {
-        VlmProviderObject<?> dataChildVlmData = vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_DATA);
+        @Nullable VlmProviderObject<?> dataChildVlmData = vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_DATA);
+        if (dataChildVlmData == null)
+        {
+            throw new ImplementationError(
+                "data child of " + vlmData.getVolumeKey() + " (" + vlmData.getLayerKind() + ") was unexpectedly null"
+            );
+        }
 
         boolean allCacheChildrenExists = true;
         long sumCacheAllocatedSizes;
-
 
         for (CacheDeviceCalculator calc : cacheDevicesSizeCalculators)
         {
@@ -145,6 +151,10 @@ public abstract class AbsCacheLayerSizeCalculator<VLM_DATA extends VlmLayerObjec
         {
             dataChildVlmData.setUsableSize(vlmData.getUsableSize() + metadataSizeOnDataDevice);
             updateAllocatedSizeFromUsableSize(dataChildVlmData);
+
+            // layers below us might have aligned to a higher size than we requested.
+            // Consume that additional size
+            vlmData.setUsableSize(dataChildVlmData.getUsableSize() - metadataSizeOnDataDevice);
         }
         else
         {
@@ -152,7 +162,7 @@ public abstract class AbsCacheLayerSizeCalculator<VLM_DATA extends VlmLayerObjec
             updateUsableSizeFromAllocatedSize(dataChildVlmData);
 
             // this should be done before using calcSize since that method is based on our usable size
-            vlmData.setUsableSize(vlmData.getAllocatedSize());
+            vlmData.setUsableSize(dataChildVlmData.getUsableSize() - metadataSizeOnDataDevice);
         }
 
         if (allCacheChildrenExists)
