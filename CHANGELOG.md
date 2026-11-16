@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.36.0-beta.1] - 2026-11-16
+
 ### Added
 
 - Satellite: The address of the connected controller is published in `/run/linstor/linstor-client.conf`, which the

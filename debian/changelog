@@ -1,3 +1,124 @@
+linstor-server (1.36.0~beta.1-1) experimental; urgency=medium
+
+  [ Rene Peinthor ]
+  * gitlab: skip e2e tests on rebase-only renovate MR pipelines
+  * gradle: upgrade to Jersey 4, HK2 4 and Guice 7 (jakarta namespace)
+  * fix: return db connection of self-started transaction in db export
+  * update versions to v1.35.2
+  * gradle: use fabric8 JDK http client instead of Vert.x/Netty
+  * renovate: stop tracking JDK versions, re-enable h2 updates
+  * renovate: group hk2 artifacts into a single MR
+  * gradle: update hk2 to 4.0.3
+  * Satellite: Fix storage pool update loop with partition PVs
+  * Controller: Keep node connections in FullSync without shared resources
+  * DB,K8s: Commit the deletes migrations issue on the from-transaction
+  * DB,K8s: Remove stale SpaceTracking entries left by migrations 31 and 32
+  * Prometheus: Report volumes without DRBD as Created, export resource flags
+  * update versions to v1.35.3
+  * Clone LVM-thin volumes from the clone snapshot, not the live source
+  * Flush sub-root cache layers directly around the storage snapshot
+  * Generalize opening a snapshot read-only beyond clones
+  * Create the clone snapshot of a thick LVM volume read-only
+  * Clone from a regular LINSTOR snapshot of the source
+  * DRBD: fit the automatic discard-granularity to DRBD's limits
+  * UnicodeConversion: remove empty statement after enum declaration
+  * Snapshot: do not require UpToDate DRBD on the node receiving a snapshot
+  * Create changed block tracking (CBT) snapshots
+  * Read CBT snapshots through CBT sessions
+  * Token auth: do not disable itself if no valid token is left
+
+  [ LINBOT ]
+  * Update dependency io.fabric8:kubernetes-client to v7.9.0
+  * Update plugin net.ltgt.errorprone to v5.1.1
+  * fix(deps): update dependency io.sentry:sentry to v8.56.0
+  * fix(deps): update jackson monorepo to v2.22.2
+  * fix(deps): update dependency org.glassfish.grizzly:grizzly-http-server to v5
+  * fix(deps): update dependency io.projectreactor:reactor-bom to v2025
+  * fix(deps): update dependency checkstyle to v14.3.0
+  * fix(deps): update dependency ch.qos.logback:logback-classic to v1.6.4
+  * fix(deps): update jackson monorepo to v2.22.3
+  * Update dependency ch.qos.logback:logback-classic to v1.6.5
+  * Update dependency org.slf4j:slf4j-api to v2.0.20
+  * Update dependency io.sentry:sentry to v8.59.0
+  * Update dependency org.mockito:mockito-core to v5.24.0
+  * Update jersey monorepo to v4.0.3
+  * Update dependency org.glassfish.grizzly:grizzly-http-server to v5.0.3
+  * Update dependency org.postgresql:postgresql to v42.7.14
+  * Update dependency io.sentry:sentry to v8.60.0
+  * Update dependency org.apache.httpcomponents.client5:httpclient5 to v5.6.5
+  * Update dependency com.github.spotbugs:spotbugs-annotations to v4.10.5
+  * Update dependency io.sentry:sentry to v8.61.0
+  * Update jackson monorepo to v2.22.4
+  * Update dependency org.mariadb.jdbc:mariadb-java-client to v3.5.11
+  * Update dependency io.projectreactor:reactor-bom to v2025.0.8
+  * Update dependency io.sentry:sentry to v8.61.1
+  * Update dependency ch.qos.logback:logback-classic to v1.6.6
+  * Update dependency io.sentry:sentry to v8.62.0
+  * Update dependency com.google.errorprone:error_prone_core to v2.51.0
+  * Update dependency io.sentry:sentry to v8.63.0
+  * Update plugin net.ltgt.errorprone to v5.2.0
+  * Update dependency com.google.errorprone:error_prone_core to v2.52.0
+  * Update dependency checkstyle to v14.4.0
+  * Update dependency io.sentry:sentry to v8.64.0
+  * Update dependency ch.qos.logback:logback-classic to v1.6.7
+
+  [ Moritz Tanner ]
+  * WipeHandler: Clear read-only flag before wiping
+  * ci: use trivy image without entrypoint
+  * ci: bump virter to 1.4.0
+  * Satellite: publish controller address for client
+  * Read drop-in configuration files after the main one
+  * Consolidate the satellite example configuration
+  * linstor.spec: Use %{_jvmdir} for start script JRE
+  * gitlab: use vmshed v0.32.0
+  * gitlab: drop the LINBIT_CI_MAX_CPUS overrides
+  * Lock moved shared LV exclusively again
+  * Refuse export-db with pending migrations
+  * docker: back up CRDs at storage version
+  * LVM-Thin: Discard volumes before deletion if enabled
+  * LVM-Thin: Also discard inactive LVs and snapshots
+  * VDO: Enable discard passdown for LVM-thin on VDO
+  * LVM-Thin: Warn if DiscardOnDelete cannot pass down
+  * LVM-Thin: Make read-only snapshots writable for discard
+  * Document the RESTORE_FROM_SNAPSHOT resource flag
+
+  [ Gabor Hernadi ]
+  * Rsc: Check flags in each delete-stage
+  * Drbd,ConfFileBuilder: Properly render nc and ctrl peer-device options
+  * SharedStorPoolMgr: Reworked to be NodeName based
+  * SharedSPMgr: Small refactoring
+  * SatelliteVolumeState: Fix ConcurrentModificationException
+  * NodeIntCallHandler: Drop storage pool props update after storPool was  [...]
+  * BalanceRscTask: Ignore if any resource is in transitional state
+
+  [ Liang Li ]
+  * Add paginated and sortable error-report list API
+  * Add the regenerated .res file to the ErrorReport of a failed drbdadm adjust
+  * Collect the LVM devices file in SOS reports
+  * Reject invalid layer stacks on rg create/modify and rd modify
+  * Compress the web UI's JavaScript, CSS and SVG responses
+  * Export node flags in the Prometheus metrics
+  * Reject taking down resources whose DRBD device is open
+  * Compare a token's IP filter with the client address as IP addresses
+  * Return the diskless storage pools and node list of resource groups
+  * Serve the web UI without Grizzly's file cache
+  * Reload drbd-reactor after the satellite writes or deletes one of its s [...]
+  * Allow auto-diskful on nodes and resources and disable it with -1
+  * Report the controller's host name in /v1/controller/version
+  * Do not take down a resource for a min IO size change while its device  [...]
+
+  [ Johannes Khoshnazar-Thoma ]
+  * STORAGE_SPACES/STORAGE_SPACES_THIN: assume discard_zeroes_if_aligned
+
+  [ Ryan Ronnander ]
+  * PeerController: Report platform and OS variant of the local controller
+  * BalanceResources: Do not count or delete inactive resources
+
+  [ Bernard Gütermann ]
+  * SuspendLayerUtils: only suspend listed sub-root layers
+
+ -- Rene Peinthor <rene.peinthor@linbit.com>  Mon, 16 Nov 2026 06:55:49 +0000
+
 linstor-server (1.35.3-1) experimental; urgency=medium
 
   [ Moritz Tanner ]
