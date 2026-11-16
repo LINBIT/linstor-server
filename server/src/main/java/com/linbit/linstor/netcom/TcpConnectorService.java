@@ -732,7 +732,10 @@ public class TcpConnectorService implements Runnable, TcpConnector
                 break;
             }
         }
-        uninitialize();
+        try (var ignore = LogIdContext.openNew())
+        {
+            uninitialize();
+        }
 
         synchronized (this)
         {

@@ -272,7 +272,8 @@ public final class StdErrorReporter extends BaseErrorReporter implements ErrorRe
         long reportNr = errorNr.getAndIncrement();
         final String logName = getLogName(reportNr);
         final LocalDateTime errorTime = LocalDateTime.now(ZoneOffset.UTC);
-        try
+        // an error must always be reportable, including the AssertionError of a log call without a log id
+        try (var ignored = LogIdContext.openNewIfAbsent())
         {
             output = openReportFile(logName);
 
@@ -644,31 +645,50 @@ public final class StdErrorReporter extends BaseErrorReporter implements ErrorRe
     @Override
     public void logTrace(String format, Object... args)
     {
+        assert hasLogId() : LogIdContext.MISSING_MSG;
         mainLogger.trace(String.format(format, args));
     }
 
     @Override
     public void logDebug(String format, Object... args)
     {
+        assert hasLogId() : LogIdContext.MISSING_MSG;
         mainLogger.debug(String.format(format, args));
     }
 
     @Override
     public void logInfo(String format, Object... args)
     {
+        assert hasLogId() : LogIdContext.MISSING_MSG;
         mainLogger.info(String.format(format, args));
     }
 
     @Override
     public void logWarning(String format, Object... args)
     {
+        assert hasLogId() : LogIdContext.MISSING_MSG;
         mainLogger.warn(String.format(format, args));
     }
 
     @Override
     public void logError(String format, Object... args)
     {
+        assert hasLogId() : LogIdContext.MISSING_MSG;
         mainLogger.error(String.format(format, args));
+    }
+
+    /**
+     * Only called if assertions are enabled (end-to-end tests). The failed assertion might kill a thread without
+     * anybody noticing, so the missing log id is also written as an error report.
+     */
+    private boolean hasLogId()
+    {
+        final boolean ret = LogIdContext.current() != null;
+        if (!ret)
+        {
+            reportError(new ImplementationError(LogIdContext.MISSING_MSG));
+        }
+        return ret;
     }
 
     public void shutdown() throws DatabaseException

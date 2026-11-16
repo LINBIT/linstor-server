@@ -24,6 +24,14 @@ import reactor.util.context.ContextView;
  */
 public final class LogIdContext
 {
+    /**
+     * Message of the assertion that every log call has to pass (see {@link StdErrorReporter}). Only checked if the
+     * JVM runs with assertions enabled, i.e. in end-to-end tests (unit tests disable it for that class).
+     */
+    public static final String MISSING_MSG = "Logging without a log id. The code running on this thread has to " +
+        "open a log id (LogIdContext.openNew) or inherit the one of its creator (LogIdContext.wrap, " +
+        "LogIdContext.putCurrentIfAbsent, ...)";
+
     private static final AtomicBoolean PROPAGATION_ENABLED = new AtomicBoolean(false);
 
     private LogIdContext()
@@ -96,6 +104,15 @@ public final class LogIdContext
     public static Scope openNew()
     {
         return open(ErrorReporter.getNewLogId());
+    }
+
+    /**
+     * Same as {@link #openNew()}, but keeps the log id of the current thread if it has one.
+     */
+    public static Scope openNewIfAbsent()
+    {
+        final @Nullable String logId = current();
+        return open(logId == null ? ErrorReporter.getNewLogId() : logId);
     }
 
     /**
