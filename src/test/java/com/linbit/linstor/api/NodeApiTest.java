@@ -2,6 +2,7 @@ package com.linbit.linstor.api;
 
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
+import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlExecNodeApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlNodeApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlNodeCrtApiCallHandler;
@@ -9,6 +10,7 @@ import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.api.rest.v1.serializer.JsonGenTypes;
 import com.linbit.linstor.core.apis.NetInterfaceApi;
 import com.linbit.linstor.core.identifier.NodeName;
+import com.linbit.linstor.core.identifier.StorPoolName;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.proto.requests.MsgReqDrbdReactorExecOuterClass.DrbdReactorCommand;
@@ -235,6 +237,37 @@ public class NodeApiTest extends ApiTestBase
                 .nodeType(ApiConsts.VAL_NODE_TYPE_REMOTE_SPDK)
         );
         assertThat(testNode.getNodeType()).isEqualTo(Node.Type.CONTROLLER);
+    }
+
+    @Test
+    public void modControllerToCombinedIsRejected() throws Exception
+    {
+        // a CONTROLLER node has no default diskless storage pool, which a COMBINED node needs
+        evaluateTest(
+            new ModifyNodeCall(ApiConsts.FAIL_INVLD_NODE_TYPE)
+                .nodeType(ApiConsts.VAL_NODE_TYPE_CMBD)
+        );
+        assertThat(testNode.getNodeType()).isEqualTo(Node.Type.CONTROLLER);
+        assertThat(testNode.getStorPool(new StorPoolName(LinStor.DISKLESS_STOR_POOL_NAME))).isNull();
+    }
+
+    @Test
+    public void modAuxiliaryToSatelliteIsRejected() throws Exception
+    {
+        // an AUXILIARY node is not connected to, and gets no default diskless storage pool
+        CreateNodeCall createAuxNode = new CreateNodeCall(ApiConsts.CREATED);
+        createAuxNode.setNodeType(ApiConsts.VAL_NODE_TYPE_AUX);
+        evaluateTest(createAuxNode);
+        Node auxNode = nodesMap.get(new NodeName("TestNode"));
+        assertThat(auxNode.getNodeType()).isEqualTo(Node.Type.AUXILIARY);
+        assertThat(auxNode.getStorPool(new StorPoolName(LinStor.DISKLESS_STOR_POOL_NAME))).isNull();
+
+        evaluateTest(
+            new ModifyNodeCall(ApiConsts.FAIL_INVLD_NODE_TYPE)
+                .nodeName("TestNode")
+                .nodeType(ApiConsts.VAL_NODE_TYPE_STLT)
+        );
+        assertThat(auxNode.getNodeType()).isEqualTo(Node.Type.AUXILIARY);
     }
 
     @Test

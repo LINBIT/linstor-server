@@ -73,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   resource definition locked ("A backup is currently being restored ...") until the controller is restarted
 - Fixed make-available with auto_manage_dual_primary failing for a live migration between two diskless nodes when a
   resource-connection sets a protocol other than C, such as with DRBD Proxy
+- Changing a node's type is rejected if the new type needs a default diskless storage pool the node does not have
 
 ## [1.36.0-beta.1] - 2026-11-16
 

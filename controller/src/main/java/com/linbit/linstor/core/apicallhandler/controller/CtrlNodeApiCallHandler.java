@@ -803,6 +803,23 @@ public class CtrlNodeApiCallHandler
                     .build()
                 );
             }
+            if (!oldType.isDeviceProviderKindAllowed(DeviceProviderKind.DISKLESS) &&
+                nodeType.isDeviceProviderKindAllowed(DeviceProviderKind.DISKLESS) &&
+                node.getStorPool(LinstorParsingUtils.asStorPoolName(LinStor.DISKLESS_STOR_POOL_NAME)) == null)
+            {
+                throw new ApiRcException(
+                    ApiCallRcImpl.entryBuilder(
+                        ApiConsts.FAIL_INVLD_NODE_TYPE,
+                        "Failed to change node type"
+                    )
+                        .setCause(
+                            "A node of type " + oldType.name() + " has no default diskless storage pool, which a " +
+                                nodeType.name() + " node needs"
+                        )
+                        .setCorrection("Delete the node and create it again with node type " + nodeType.name())
+                        .build()
+                );
+            }
             if (nodeType.isSpecial() && node.streamNetInterfaces().count() != 1)
             {
                 throw new ApiRcException(
