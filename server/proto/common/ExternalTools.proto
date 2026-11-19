@@ -35,7 +35,8 @@ message ExternalToolsInfo
         STORAGE_SPACES = 25;
         STORAGE_SPACES_THIN = 26;
         DRBD_REACTOR = 27;
-        // next id: 28
+        QEMU_IMG = 28;
+        // next id: 29
     }
 
     common.ExternalToolsInfo.ExternalTools ext_tool = 1;

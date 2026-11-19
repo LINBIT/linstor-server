@@ -1181,7 +1181,7 @@ public class DeviceHandlerImpl implements DeviceHandler
             }
         }
 
-        // lowest prio-number first (DD strategy has highest number)
+        // lowest prio-number first (DEVICE_COPY strategy has highest number)
         Set<DeviceHandler.CloneStrategy> resultStrat = new TreeSet<>(
             Comparator.comparingInt(CloneStrategy::getPriority)
         );

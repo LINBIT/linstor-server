@@ -5,6 +5,7 @@ import com.linbit.linstor.PriorityProps;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.SpaceInfo;
+import com.linbit.linstor.clone.DeviceCopy;
 import com.linbit.linstor.core.devmgr.StltReadOnlyInfo.ReadOnlyVlmProviderInfo;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.StorPoolName;
@@ -50,6 +51,7 @@ import com.linbit.linstor.storage.data.provider.lvm.LvmData;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject.Size;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
+import com.linbit.linstor.storage.kinds.ExtTools;
 import com.linbit.utils.ShellUtils;
 import com.linbit.utils.StringUtils;
 import com.linbit.utils.TimeUtils;
@@ -91,7 +93,6 @@ public class LvmProvider
         "\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}"
     );
 
-    private static final String DFLT_RESTORE_DD_BLOCKSIZE = "64k";
     // the 5th lv_attr character is the LV's state, 'a' for active
     protected static final int LV_ATTR_STATE_IDX = 4;
 
@@ -1087,17 +1088,11 @@ public class LvmProvider
         String tgtDevPath = getDevicePath(volumeGroup, targetId);
         waitUntilDeviceCreated(vlmDataRef, tgtDevPath);
 
-        String blockSize = getProp(
-            vlmDataRef,
-            ApiConsts.NAMESPC_CLONE,
-            ApiConsts.KEY_CLONE_DD_BLOCKSIZE,
-            DFLT_RESTORE_DD_BLOCKSIZE
+        DeviceCopy.Config copyConfig = DeviceCopy.resolveConfig(
+            getPrioProps(vlmDataRef),
+            extToolsChecker.getExternalTools(false).get(ExtTools.QEMU_IMG)
         );
-        if (blockSize.isEmpty())
-        {
-            blockSize = DFLT_RESTORE_DD_BLOCKSIZE;
-        }
-        LvmCommands.copyDevice(extCmdFactory, srcDevPath, tgtDevPath, blockSize);
+        DeviceCopy.copy(extCmdFactory, copyConfig, srcDevPath, tgtDevPath);
     }
 
     @Override

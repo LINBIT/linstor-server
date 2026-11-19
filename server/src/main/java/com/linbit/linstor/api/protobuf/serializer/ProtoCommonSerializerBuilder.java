@@ -1588,6 +1588,7 @@ public class ProtoCommonSerializerBuilder implements CommonSerializer.CommonSeri
             case EBS_INIT -> ExternalTools.EBS_INIT;
             case EBS_TARGET -> ExternalTools.EBS_TARGET;
             case STORAGE_SPACES -> ExternalTools.STORAGE_SPACES;
+            case QEMU_IMG -> ExternalTools.QEMU_IMG;
             default -> throw new RuntimeException("Not implemented.");
         };
     }

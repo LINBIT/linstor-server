@@ -65,9 +65,9 @@ import java.util.Set;
 @Singleton
 public class LuksLayer implements DeviceLayer
 {
-    // always use DD as it keeps the resource thin in the beginning
+    // always use DEVICE_COPY as it keeps the resource thin in the beginning
     private static final Set<DeviceHandler.CloneStrategy> SUPPORTED_CLONE_STRATS = Collections.singleton(
-        DeviceHandler.CloneStrategy.DD
+        DeviceHandler.CloneStrategy.DEVICE_COPY
     );
 
     private final CryptSetupCommands cryptSetup;

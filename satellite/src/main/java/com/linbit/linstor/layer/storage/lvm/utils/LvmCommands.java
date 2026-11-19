@@ -9,7 +9,6 @@ import com.linbit.linstor.storage.StorageException;
 import com.linbit.linstor.storage.kinds.RaidLevel;
 import com.linbit.linstor.storage.utils.Commands;
 import com.linbit.linstor.storage.utils.Commands.RetryHandler;
-import com.linbit.linstor.storage.utils.DeviceStatUtils;
 import com.linbit.utils.StringUtils;
 
 import static com.linbit.linstor.storage.utils.Commands.genericExecutor;
@@ -436,41 +435,6 @@ public class LvmCommands
                 "--name", snapshotIdentifier,
                 volumeGroup + File.separator + identifier
             ),
-            failMsg,
-            failMsg
-        );
-    }
-
-    /**
-     * Copies the full content of one block device to another using dd.
-     * <p>Deliberately NOT synchronized: this is not an LVM command and may run for a long time - it must not
-     * block other LVM commands. The copy runs in I/O progress mode so it is not killed by the wall-clock
-     * timeout but still times out when the I/O stalls.</p>
-     */
-    public static OutputData copyDevice(
-        ExtCmdFactory extCmdFactory,
-        String srcDevPath,
-        String tgtDevPath,
-        String blockSize
-    )
-        throws StorageException
-    {
-        String failMsg = "Failed to copy data from '" + srcDevPath + "' to '" + tgtDevPath + "'";
-        return genericExecutor(
-            extCmdFactory.create()
-                .setIoProgressMode(
-                    true,
-                    DeviceStatUtils.resolveSysStatFiles(extCmdFactory, Arrays.asList(srcDevPath, tgtDevPath))
-                ),
-            new String[]
-            {
-                "dd",
-                "if=" + srcDevPath,
-                "of=" + tgtDevPath,
-                "bs=" + blockSize,
-                "conv=nocreat",
-                "oflag=direct"
-            },
             failMsg,
             failMsg
         );

@@ -4,6 +4,7 @@ import com.linbit.extproc.ExtCmdFactory;
 import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer;
 import com.linbit.linstor.core.ControllerPeerConnector;
 import com.linbit.linstor.core.StltConfigAccessor;
+import com.linbit.linstor.core.apicallhandler.StltExtToolsChecker;
 import com.linbit.linstor.core.devmgr.DeviceHandler;
 import com.linbit.linstor.core.devmgr.DeviceHandler.CloneStrategy;
 import com.linbit.linstor.core.identifier.ResourceName;
@@ -76,6 +77,7 @@ public class CloneServiceCleanupTest
             mock(VolumeDiskStateEvent.class, Answers.RETURNS_DEEP_STUBS),
             mock(ExtCmdFactory.class),
             mock(StltConfigAccessor.class),
+            mock(StltExtToolsChecker.class),
             new ReentrantReadWriteLock(),
             () -> deviceHandler
         );

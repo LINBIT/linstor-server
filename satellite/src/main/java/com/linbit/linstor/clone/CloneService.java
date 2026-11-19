@@ -9,11 +9,11 @@ import com.linbit.extproc.ExtCmdFactory;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.PriorityProps;
 import com.linbit.linstor.annotation.Nullable;
-import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer;
 import com.linbit.linstor.core.ControllerPeerConnector;
 import com.linbit.linstor.core.StltConfigAccessor;
 import com.linbit.linstor.core.CoreModule;
+import com.linbit.linstor.core.apicallhandler.StltExtToolsChecker;
 import com.linbit.linstor.core.devmgr.DeviceHandler;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.VolumeNumber;
@@ -36,8 +36,8 @@ import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObje
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
+import com.linbit.linstor.storage.kinds.ExtTools;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
-import com.linbit.utils.StringUtils;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -86,6 +86,7 @@ public class CloneService implements SystemService
     private final ConcurrentSkipListSet<CloneInfo> activeClones;
     private final ThreadGroup threadGroup;
     private final ReadWriteLock reconfigurationLock;
+    private final StltExtToolsChecker extToolsChecker;
     private final Provider<DeviceHandler> resourceProcessorProvider;
 
     private boolean serviceStarted = false;
@@ -98,6 +99,7 @@ public class CloneService implements SystemService
         VolumeDiskStateEvent volumeDiskStateEventRef,
         ExtCmdFactory extCmdFactoryRef,
         StltConfigAccessor stltConfigAccessorRef,
+        StltExtToolsChecker extToolsCheckerRef,
         @Named(CoreModule.RECONFIGURATION_LOCK) ReadWriteLock reconfigurationLockRef,
         Provider<DeviceHandler> resourceProcessorRef
     )
@@ -108,6 +110,7 @@ public class CloneService implements SystemService
         volumeDiskStateEvent = volumeDiskStateEventRef;
         extCmdFactory = extCmdFactoryRef;
         stltConfigAccessor = stltConfigAccessorRef;
+        extToolsChecker = extToolsCheckerRef;
         reconfigurationLock = reconfigurationLockRef;
         resourceProcessorProvider = resourceProcessorRef;
 
@@ -393,9 +396,10 @@ public class CloneService implements SystemService
      *
      * @param srcVlmData the volume data of the clone source snapshot on the layer the clone is done on
      * @param dstVlmData the volume data of the clone target on the same layer
-     * @param strat how to clone. The volume data has to match it, e.g. {@link DeviceHandler.CloneStrategy#DD} copies
-     *     between their {@link VlmProviderObject#getCloneDevicePath()}s, while the ZFS and LVM strategies expect
-     *     storage layer data of the respective provider.
+     * @param strat how to clone. The volume data has to match it, e.g.
+     *     {@link DeviceHandler.CloneStrategy#DEVICE_COPY} copies between their
+     *     {@link VlmProviderObject#getCloneDevicePath()}s, while the ZFS and LVM strategies expect storage layer
+     *     data of the respective provider.
      * @param srcSnapshotHandle the source snapshot, opened with {@link DeviceHandler#openSnapshotReadOnly} and a
      *     {@link com.linbit.linstor.layer.ReadOnlyOpener.ForSnapshot}.
      *     Required if the strategy {@link DeviceHandler.CloneStrategy#needsOpenDevices() needs open devices},
@@ -428,6 +432,12 @@ public class CloneService implements SystemService
             strat,
             srcSnapshotHandle
         );
+        // resolved before the clone is registered, as a pinned but missing copy tool fails the clone
+        final @Nullable DeviceCopy.Config copyConfig = strat == DeviceHandler.CloneStrategy.DEVICE_COPY ?
+            getCopyConfig(srcVlmData, dstVlmData) :
+            null;
+        // zeros may only be skipped if the target reads as zeros
+        final boolean tgtReadsAsZeros = copyConfig != null && dstVlmData.getProviderKind().usesThinProvisioning();
         if (isStarted())
         {
             // suppress the warning that the syncObject is a concurrent object and therefore has its own sync-methods
@@ -455,52 +465,15 @@ public class CloneService implements SystemService
                         case ZFS_COPY:
                             cmd = doZFSCopy((ZfsData<Snapshot>) srcVlmData, (ZfsData<Resource>) dstVlmData);
                             break;
-                        case DD:
+                        case DEVICE_COPY:
                         default:
-                        {
-                            String ddBlocksize = "64k";
-                            ResourceDefinition dstRscDfn = dstVlmData.getRscLayerObject()
-                                .getAbsResource().getResourceDefinition();
-                            ResourceDefinition srcRscDfn = srcVlmData.getRscLayerObject()
-                                .getAbsResource().getResourceDefinition();
-                            PriorityProps prioProps = new PriorityProps();
-                            prioProps.addProps(dstRscDfn.getProps());
-                            prioProps.addProps(dstRscDfn.getResourceGroup().getProps());
-                            prioProps.addProps(srcRscDfn.getProps());
-                            prioProps.addProps(srcRscDfn.getResourceGroup().getProps());
-                            if (dstVlmData.getStorPool() != null)
-                            {
-                                prioProps.addProps(dstVlmData.getStorPool().getProps());
-                            }
-                            if (srcVlmData.getStorPool() != null)
-                            {
-                                prioProps.addProps(srcVlmData.getStorPool().getProps());
-                            }
-                            prioProps.addProps(stltConfigAccessor.getReadonlyProps());
-                            @Nullable String bsProp = prioProps.getProp(
-                                ApiConsts.KEY_CLONE_DD_BLOCKSIZE,
-                                ApiConsts.NAMESPC_CLONE);
-                            if (bsProp != null && !bsProp.isEmpty())
-                            {
-                                ddBlocksize = bsProp;
-                            }
-
-                            var ddConv = new ArrayList<>();
-                            ddConv.add("nocreat");
-                            if (dstVlmData.getProviderKind().usesThinProvisioning())
-                            {
-                                ddConv.add("sparse");
-                            }
-                            cmd = new String[]
-                                {
-                                    "dd",
-                                    "if=" + srcVlmData.getCloneDevicePath(),
-                                    "of=" + dstVlmData.getCloneDevicePath(),
-                                    "bs=" + ddBlocksize,
-                                    "conv=" + StringUtils.join(ddConv, ","),
-                                    "oflag=direct"
-                                };
-                        }
+                            // copyConfig was resolved above for this strategy
+                            cmd = DeviceCopy.command(
+                                Objects.requireNonNull(copyConfig),
+                                srcVlmData.getCloneDevicePath(),
+                                dstVlmData.getCloneDevicePath(),
+                                tgtReadsAsZeros
+                            );
                             break;
                     }
 
@@ -528,6 +501,31 @@ public class CloneService implements SystemService
         {
             throw new StorageException("CloneService not started");
         }
+    }
+
+    private DeviceCopy.Config getCopyConfig(
+        VlmProviderObject<Snapshot> srcVlmData,
+        VlmProviderObject<Resource> dstVlmData
+    )
+        throws StorageException
+    {
+        ResourceDefinition dstRscDfn = dstVlmData.getRscLayerObject().getAbsResource().getResourceDefinition();
+        ResourceDefinition srcRscDfn = srcVlmData.getRscLayerObject().getAbsResource().getResourceDefinition();
+        PriorityProps prioProps = new PriorityProps();
+        prioProps.addProps(dstRscDfn.getProps());
+        prioProps.addProps(dstRscDfn.getResourceGroup().getProps());
+        prioProps.addProps(srcRscDfn.getProps());
+        prioProps.addProps(srcRscDfn.getResourceGroup().getProps());
+        if (dstVlmData.getStorPool() != null)
+        {
+            prioProps.addProps(dstVlmData.getStorPool().getProps());
+        }
+        if (srcVlmData.getStorPool() != null)
+        {
+            prioProps.addProps(srcVlmData.getStorPool().getProps());
+        }
+        prioProps.addProps(stltConfigAccessor.getReadonlyProps());
+        return DeviceCopy.resolveConfig(prioProps, extToolsChecker.getExternalTools(false).get(ExtTools.QEMU_IMG));
     }
 
     /**

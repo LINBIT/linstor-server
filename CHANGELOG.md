@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Controller: checks EBS tags against the AWS limits, and the EBS remote of a storage pool also on modify
 - Controller: rejects unknown network interfaces also when creating nodes and resources
+- Satellite: clones and thick LVM snapshot restores copy with `qemu-img` if installed, with `dd` otherwise;
+  see the new properties `Clone/Tool` and `Clone/ParallelRequests`
 
 ### Fixed
 

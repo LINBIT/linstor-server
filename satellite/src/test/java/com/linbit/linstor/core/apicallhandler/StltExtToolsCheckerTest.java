@@ -52,6 +52,7 @@ public class StltExtToolsCheckerTest
     private static final String[] CMD_LOSETUP = {"losetup", "--version"};
     private static final String[] CMD_ZSTD = {"zstd", "-V"};
     private static final String[] CMD_SOCAT = {"socat", "-V"};
+    private static final String[] CMD_QEMU_IMG = {"qemu-img", "--version"};
     private static final String[] CMD_TIMEOUT = {"timeout", "--version"};
     private static final String[] CMD_UDEVADM = {"udevadm", "version"};
     private static final String[] CMD_LSSCSI = {"lsscsi", "--version"};
@@ -150,6 +151,12 @@ public class StltExtToolsCheckerTest
             "",
             CMD_SOCAT
         );
+        expect(
+            0,
+            "qemu-img version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.4)\nCopyright (c) 2003-2023 Fabrice Bellard\n",
+            "",
+            CMD_QEMU_IMG
+        );
         expect(0, "timeout (GNU coreutils) 8.32\nCopyright (C) 2020 Free Software Foundation\n", "", CMD_TIMEOUT);
         expect(0, "249\n", "", CMD_UDEVADM);
         // lsscsi prints its version information to stderr
@@ -185,6 +192,7 @@ public class StltExtToolsCheckerTest
         expect(127, "", NOT_FOUND, CMD_LOSETUP);
         expect(127, "", NOT_FOUND, CMD_ZSTD);
         expect(127, "", NOT_FOUND, CMD_SOCAT);
+        expect(127, "", NOT_FOUND, CMD_QEMU_IMG);
         expect(127, "", NOT_FOUND, CMD_TIMEOUT);
         expect(127, "", NOT_FOUND, CMD_UDEVADM);
         expect(127, "", NOT_FOUND, CMD_LSSCSI);
@@ -235,6 +243,7 @@ public class StltExtToolsCheckerTest
         assertVersion(tools, ExtTools.LOSETUP, 2, 37, null);
         assertVersion(tools, ExtTools.ZSTD, 1, 5, null);
         assertVersion(tools, ExtTools.SOCAT, 1, 7, null);
+        assertVersion(tools, ExtTools.QEMU_IMG, 8, 2, null);
         assertVersion(tools, ExtTools.COREUTILS_LINUX, 8, 32, null);
         assertVersion(tools, ExtTools.UDEVADM, 249, null, null);
         // lsscsi version is parsed from stderr
@@ -281,6 +290,7 @@ public class StltExtToolsCheckerTest
         assertNotSupported(tools, ExtTools.LOSETUP);
         assertNotSupported(tools, ExtTools.ZSTD);
         assertNotSupported(tools, ExtTools.SOCAT);
+        assertNotSupported(tools, ExtTools.QEMU_IMG);
         assertNotSupported(tools, ExtTools.COREUTILS_LINUX);
         assertNotSupported(tools, ExtTools.UDEVADM);
         assertNotSupported(tools, ExtTools.LSSCSI);

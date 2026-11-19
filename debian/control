@@ -37,7 +37,8 @@ Depends: ${misc:Depends},
 Suggests: drbd-utils (>= 9.32.0),
           socat,
           zstd,
-          thin-send-recv
+          thin-send-recv,
+          qemu-utils
 Description: DRBD distributed resource management utility
  LINSTOR satellite component manages creation, modification and deletion
  of storage resources on each node that provides

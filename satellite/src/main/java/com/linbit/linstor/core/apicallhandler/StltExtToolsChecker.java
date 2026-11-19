@@ -75,6 +75,9 @@ public class StltExtToolsChecker
         .compile("(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
     private static final Pattern ZSTD_VERSION_PATTERN = Pattern.compile("v(\\d+)\\.(\\d+)\\.(\\d+)");
     private static final Pattern SOCAT_VERSION_PATTERN = Pattern.compile("version (\\d+)\\.(\\d+)\\.(\\d+)");
+    private static final Pattern QEMU_IMG_VERSION_PATTERN = Pattern.compile(
+        "qemu-img version (\\d+)\\.(\\d+)(?:\\.(\\d+))?"
+    );
     private static final Pattern COREUTILS_VERSION_PATTERN = Pattern.compile(
         "timeout \\(GNU coreutils\\) (\\d+)\\.(\\d+)"
     );
@@ -191,6 +194,7 @@ public class StltExtToolsChecker
             ExtToolsInfoChecker.checkLinux(this::getLosetupInfo),
             ExtToolsInfoChecker.checkLinux(this::getZstdInfo),
             ExtToolsInfoChecker.checkLinux(this::getSocatInfo),
+            ExtToolsInfoChecker.checkLinux(this::getQemuImgInfo),
             ExtToolsInfoChecker.checkLinux(this::getCoreUtilsInfo),
             ExtToolsInfoChecker.checkLinux(this::getUdevadmInfo),
             ExtToolsInfoChecker.checkLinux(this::getLsscsiInfo),
@@ -629,6 +633,11 @@ public class StltExtToolsChecker
     private ExtToolsInfo getSocatInfo()
     {
         return infoBy3MatchGroupPattern(SOCAT_VERSION_PATTERN, ExtTools.SOCAT, false, "socat", "-V");
+    }
+
+    private ExtToolsInfo getQemuImgInfo()
+    {
+        return infoBy3MatchGroupPattern(QEMU_IMG_VERSION_PATTERN, ExtTools.QEMU_IMG, false, "qemu-img", "--version");
     }
 
     private ExtToolsInfo getCoreUtilsInfo()

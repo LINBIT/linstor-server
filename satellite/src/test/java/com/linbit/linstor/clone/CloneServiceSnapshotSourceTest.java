@@ -4,6 +4,7 @@ import com.linbit.extproc.ExtCmdFactory;
 import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer;
 import com.linbit.linstor.core.ControllerPeerConnector;
 import com.linbit.linstor.core.StltConfigAccessor;
+import com.linbit.linstor.core.apicallhandler.StltExtToolsChecker;
 import com.linbit.linstor.core.devmgr.DeviceHandler;
 import com.linbit.linstor.core.devmgr.DeviceHandler.CloneStrategy;
 import com.linbit.linstor.core.identifier.ResourceName;
@@ -20,8 +21,16 @@ import com.linbit.linstor.storage.StorageException;
 import com.linbit.linstor.storage.data.provider.StorageRscData;
 import com.linbit.linstor.storage.data.provider.lvm.LvmThinData;
 import com.linbit.linstor.storage.data.provider.zfs.ZfsData;
+import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
+import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
+import com.linbit.linstor.storage.kinds.DeviceProviderKind;
+import com.linbit.linstor.storage.kinds.ExtTools;
+import com.linbit.linstor.storage.kinds.ExtToolsInfo;
 import com.linbit.utils.ExceptionThrowingFunction;
 
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import org.junit.Before;
@@ -30,10 +39,12 @@ import org.mockito.Answers;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -52,8 +63,11 @@ public class CloneServiceSnapshotSourceTest
     private static final String SRC_LV = "base_00000";
     private static final String TGT_LV = "myclone_00000";
     private static final String TGT_RSC_NAME = "myclone";
+    /** the argument of the constructor of {@link CloneDaemon} holding the command */
+    private static final int CLONE_DAEMON_ARG_CMD = 3;
 
     private CloneService cloneService;
+    private StltExtToolsChecker extToolsChecker;
     private StorageRscData<Snapshot> srcRscData;
     private StorageRscData<Resource> tgtRscData;
     private VolumeNumber vlmNr;
@@ -69,20 +83,22 @@ public class CloneServiceSnapshotSourceTest
         when(tgtRscData.getResourceName()).thenReturn(new ResourceName(TGT_RSC_NAME));
         when(tgtRscData.getResourceNameSuffix()).thenReturn("");
 
+        extToolsChecker = mock(StltExtToolsChecker.class);
         cloneService = new CloneService(
             mock(ErrorReporter.class),
             mock(ControllerPeerConnector.class),
             mock(CtrlStltSerializer.class),
             mock(VolumeDiskStateEvent.class, Answers.RETURNS_DEEP_STUBS),
             mock(ExtCmdFactory.class),
-            mock(StltConfigAccessor.class),
+            mock(StltConfigAccessor.class, Answers.RETURNS_DEEP_STUBS),
+            extToolsChecker,
             new ReentrantReadWriteLock(),
             () -> mock(DeviceHandler.class)
         );
         cloneService.start();
     }
 
-    private <T extends com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject<?>> T init(
+    private <T extends VlmProviderObject<?>> T init(
         T vlmData,
         StorageRscData<?> rscData,
         String identifier
@@ -170,5 +186,74 @@ public class CloneServiceSnapshotSourceTest
                 .isInstanceOf(StorageException.class)
                 .hasMessageContaining("storage identifier");
         }
+    }
+
+    /**
+     * Starts a clone with the DEVICE_COPY strategy.
+     *
+     * @return the arguments the {@link CloneDaemon} was constructed with
+     */
+    private List<?> startCopyClone(boolean qemuImgSupported, DeviceProviderKind tgtKind) throws Exception
+    {
+        when(extToolsChecker.getExternalTools(false)).thenReturn(
+            Map.of(
+                ExtTools.QEMU_IMG,
+                qemuImgSupported ?
+                    new ExtToolsInfo(ExtTools.QEMU_IMG, true, 8, 2, null, List.of()) :
+                    new ExtToolsInfo(ExtTools.QEMU_IMG, false, null, null, null, List.of("not found"))
+            )
+        );
+
+        VlmProviderObject<Snapshot> srcData = mock(VlmProviderObject.class, Answers.RETURNS_DEEP_STUBS);
+        when(srcData.getRscLayerObject().getResourceName()).thenReturn(new ResourceName("base"));
+        when(srcData.getRscLayerObject().getResourceNameSuffix()).thenReturn("");
+        // the deep stub would only be an AbsResource
+        Snapshot srcSnap = mock(Snapshot.class, Answers.RETURNS_DEEP_STUBS);
+        AbsRscLayerObject<Snapshot> srcCopyRscData = srcData.getRscLayerObject();
+        doReturn(srcSnap).when(srcCopyRscData).getAbsResource();
+        when(srcData.getVlmNr()).thenReturn(vlmNr);
+        when(srcData.getCloneDevicePath()).thenReturn("/dev/src");
+        VlmProviderObject<Resource> tgtData = mock(VlmProviderObject.class, Answers.RETURNS_DEEP_STUBS);
+        when(tgtData.getRscLayerObject().getResourceName()).thenReturn(new ResourceName(TGT_RSC_NAME));
+        when(tgtData.getRscLayerObject().getResourceNameSuffix()).thenReturn("");
+        Resource tgtRsc = mock(Resource.class, Answers.RETURNS_DEEP_STUBS);
+        AbsRscLayerObject<Resource> tgtCopyRscData = tgtData.getRscLayerObject();
+        doReturn(tgtRsc).when(tgtCopyRscData).getAbsResource();
+        when(tgtData.getVlmNr()).thenReturn(vlmNr);
+        when(tgtData.getCloneDevicePath()).thenReturn("/dev/tgt");
+        when(tgtData.getProviderKind()).thenReturn(tgtKind);
+
+        AtomicReference<List<?>> daemonArgs = new AtomicReference<>();
+        try (
+            MockedConstruction<CloneDaemon> ignored = mockConstruction(
+                CloneDaemon.class,
+                (daemon, context) -> daemonArgs.set(context.arguments())
+            )
+        )
+        {
+            cloneService.startClone(srcData, tgtData, CloneStrategy.DEVICE_COPY, mock(ReadOnlySnapshotHandle.class));
+        }
+        return daemonArgs.get();
+    }
+
+    @Test
+    public void copyCloneUsesQemuImg() throws Exception
+    {
+        List<?> daemonArgs = startCopyClone(true, DeviceProviderKind.LVM_THIN);
+
+        // a thin target reads as zeros, so they are skipped
+        assertThat((String[]) daemonArgs.get(CLONE_DAEMON_ARG_CMD))
+            .startsWith("qemu-img", "convert")
+            .endsWith("--target-is-zero", "/dev/src", "/dev/tgt");
+    }
+
+    @Test
+    public void copyCloneUsesDdWithoutQemuImg() throws Exception
+    {
+        List<?> daemonArgs = startCopyClone(false, DeviceProviderKind.LVM);
+
+        assertThat((String[]) daemonArgs.get(CLONE_DAEMON_ARG_CMD)).containsExactly(
+            "dd", "if=/dev/src", "of=/dev/tgt", "bs=64k", "conv=nocreat", "oflag=direct"
+        );
     }
 }

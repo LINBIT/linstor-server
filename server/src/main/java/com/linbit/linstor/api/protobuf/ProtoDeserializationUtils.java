@@ -426,6 +426,9 @@ public class ProtoDeserializationUtils
             case SOCAT:
                 tool = ExtTools.SOCAT;
                 break;
+            case QEMU_IMG:
+                tool = ExtTools.QEMU_IMG;
+                break;
             case COREUTILS_LINUX:
                 tool = ExtTools.COREUTILS_LINUX;
                 break;

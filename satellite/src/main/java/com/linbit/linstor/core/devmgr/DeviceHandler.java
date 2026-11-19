@@ -62,7 +62,7 @@ public interface DeviceHandler
         LVM_THIN_CLONE(0, false), // lvm snapshot, rename and pretend it is a volume
         ZFS_CLONE(0, false), // zfs clone
         ZFS_COPY(10, true), // zfs send/recv
-        DD(90, true);
+        DEVICE_COPY(90, true);
 
         private final int priority;
         private final boolean needsOpenDevices;
@@ -90,7 +90,7 @@ public interface DeviceHandler
 
         public static CloneStrategy highestPriority()
         {
-            return CloneStrategy.DD;
+            return CloneStrategy.DEVICE_COPY;
         }
 
         public static CloneStrategy maxStrategy(CloneStrategy first, CloneStrategy second)

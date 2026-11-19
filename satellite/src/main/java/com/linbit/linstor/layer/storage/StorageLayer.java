@@ -493,7 +493,7 @@ public class StorageLayer implements DeviceLayer
     public Set<DeviceHandler.CloneStrategy> getCloneStrategy(VlmProviderObject<?> vlm)
     {
         Set<DeviceHandler.CloneStrategy> result = new HashSet<>();
-        result.add(DeviceHandler.CloneStrategy.DD);
+        result.add(DeviceHandler.CloneStrategy.DEVICE_COPY);
 
         switch (vlm.getProviderKind())
         {
