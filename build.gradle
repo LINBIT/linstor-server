@@ -128,7 +128,7 @@ project(':server') {
         api 'io.micrometer:context-propagation:1.2.1'
 
         compileOnly 'org.slf4j:slf4j-api:2.0.20'
-        api 'ch.qos.logback:logback-classic:1.6.7'
+        api 'ch.qos.logback:logback-classic:1.6.8'
         api 'org.apache.httpcomponents.client5:httpclient5:5.6.5'
         api 'com.fasterxml.jackson.jr:jackson-jr-objects:2.22.4'
         api 'com.fasterxml.jackson.core:jackson-databind:2.22.4'
