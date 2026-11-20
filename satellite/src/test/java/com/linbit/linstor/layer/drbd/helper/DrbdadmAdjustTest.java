@@ -18,6 +18,7 @@ import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -104,6 +105,22 @@ public class DrbdadmAdjustTest
         InOrder inOrder = Mockito.inOrder(resFileUtils);
         inOrder.verify(resFileUtils).readChangedResFileContent(rscData);
         inOrder.verify(resFileUtils).restoreBackupResFile(rscData);
+    }
+
+    @Test
+    public void attachedResFileHidesTheSharedSecret() throws Exception
+    {
+        String secret = "Xq3vR7pLm2Zt9wKs";
+        Mockito.when(resFileUtils.readChangedResFileContent(rscData)).thenReturn(
+            REJECTED_CONTENT.replace("no-such-algorithm;", "sha1;\n        shared-secret     \"" + secret + "\";")
+        );
+
+        ExtCmdFailedException exc = runExpectingFailure(adjuster().withRestoreResFileOnFailure(true));
+
+        String details = ((StorageException) exc.getSuppressed()[0]).getDetailsText();
+        assertNotNull(details);
+        assertFalse(details.contains(secret));
+        assertTrue(details.contains("shared-secret     \"***\";"));
     }
 
     @Test

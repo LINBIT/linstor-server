@@ -4,6 +4,7 @@ import com.linbit.extproc.ExtCmd.OutputData;
 import com.linbit.extproc.ExtCmdFailedException;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.core.objects.Resource;
+import com.linbit.linstor.layer.drbd.DrbdConfigMasker;
 import com.linbit.linstor.layer.drbd.resfiles.DrbdResourceFileUtils;
 import com.linbit.linstor.layer.drbd.utils.DrbdAdm;
 import com.linbit.linstor.logging.ErrorReporter;
@@ -105,7 +106,7 @@ public class DrbdadmAdjust
                     null,
                     null,
                     "Content of " + drbdResFileUtils.getResFilePath(drbdRscData) + " at the time of the failure:\n" +
-                        content
+                        DrbdConfigMasker.mask(content)
                 )
             );
         }

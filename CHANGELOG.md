@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The resource file in the ErrorReport of a failed `drbdadm adjust` no longer shows the DRBD shared secret
 - A failed request that had set new properties no longer leaves an empty node connection behind until restart
 - Log ids now stay the same for a whole request, also after satellite answers, instead of being reused by later
   REST requests; satellites log incoming controller requests with the controller's log id
