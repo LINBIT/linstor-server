@@ -23,6 +23,7 @@ public final class H2FormatUtils
 
     private static final String JDBC_H2_PREFIX = "jdbc:h2:";
     private static final String FILE_PREFIX = "file:";
+    private static final String DSYNC_PREFIX = H2DsyncFilePath.SCHEME + ":";
     private static final String[] NON_FILE_SUBPROTOCOLS = {"mem:", "tcp:", "ssl:", "zip:"};
 
     /*
@@ -57,6 +58,10 @@ public final class H2FormatUtils
             {
                 path = path.substring(FILE_PREFIX.length());
             }
+            if (path.startsWith(DSYNC_PREFIX))
+            {
+                path = path.substring(DSYNC_PREFIX.length());
+            }
             boolean nonFile = path.isEmpty();
             for (String subProtocol : NON_FILE_SUBPROTOCOLS)
             {
@@ -65,6 +70,31 @@ public final class H2FormatUtils
             if (!nonFile)
             {
                 result = Paths.get(path);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Rewrites a file-based jdbc:h2 URL so that H2 opens the database file through {@link H2DsyncFilePath},
+     * e.g. "jdbc:h2:/var/lib/linstor/linstordb;X=Y" becomes "jdbc:h2:dsync:/var/lib/linstor/linstordb;X=Y".
+     *
+     * @return the rewritten URL, or the unmodified URL if it is not a file-based H2 URL or already uses
+     *     the "dsync:" prefix
+     */
+    public static String toDsyncUrl(String connectionUrl)
+    {
+        String result = connectionUrl;
+        if (h2DbBasePathFromUrl(connectionUrl) != null)
+        {
+            String pathAndOptions = connectionUrl.substring(JDBC_H2_PREFIX.length());
+            if (pathAndOptions.toLowerCase(Locale.ROOT).startsWith(FILE_PREFIX))
+            {
+                pathAndOptions = pathAndOptions.substring(FILE_PREFIX.length());
+            }
+            if (!pathAndOptions.startsWith(DSYNC_PREFIX))
+            {
+                result = JDBC_H2_PREFIX + DSYNC_PREFIX + pathAndOptions;
             }
         }
         return result;

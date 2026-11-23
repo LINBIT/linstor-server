@@ -17,6 +17,8 @@ import com.linbit.linstor.dbcp.migration.LinstorMigration;
 import com.linbit.linstor.dbcp.migration.Migration;
 import com.linbit.linstor.dbdrivers.DatabaseDriverInfo;
 import com.linbit.linstor.dbdrivers.DatabaseException;
+import com.linbit.linstor.dbdrivers.H2DsyncFilePath;
+import com.linbit.linstor.dbdrivers.H2FormatUtils;
 import com.linbit.linstor.logging.ErrorReporter;
 
 import static com.linbit.linstor.dbdrivers.derby.DbConstants.DATABASE_SCHEMA_NAME;
@@ -145,6 +147,11 @@ public class DbConnectionPool implements ControllerSQLDatabase
             {
                 dbConnectionUrl += ";DB_CLOSE_ON_EXIT=FALSE";
             }
+
+            // Open the database file with O_DSYNC. Combined with WRITE_DELAY=0 a commit only returns once
+            // its data is on stable storage. No effect on non-file URLs (mem:, tcp:, ...).
+            H2DsyncFilePath.register();
+            dbConnectionUrl = H2FormatUtils.toDsyncUrl(dbConnectionUrl);
         }
 
         errorLog.logInfo("SQL database connection URL is \"%s\"", dbConnectionUrl);
