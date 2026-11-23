@@ -180,6 +180,31 @@ public class TomlConfigIncludeDirTest
     }
 
     @Test
+    public void jdbcWriteDelayAndRetentionTimeDefaultToZero() throws IOException
+    {
+        write(LinstorConfig.LINSTOR_CTRL_CONFIG, "[db]\nuser = \"linstor\"\n");
+
+        CtrlConfig cfg = ctrlConfig();
+
+        assertEquals(0, cfg.getDbJdbcWriteDelay());
+        assertEquals(0, cfg.getDbJdbcRetentionTime());
+    }
+
+    @Test
+    public void jdbcWriteDelayAndRetentionTimeAreReadFromToml() throws IOException
+    {
+        write(
+            LinstorConfig.LINSTOR_CTRL_CONFIG,
+            "[db]\njdbc_write_delay = 500\njdbc_retention_time = 45000\n"
+        );
+
+        CtrlConfig cfg = ctrlConfig();
+
+        assertEquals(500, cfg.getDbJdbcWriteDelay());
+        assertEquals(45000, cfg.getDbJdbcRetentionTime());
+    }
+
+    @Test
     public void unsetKeysKeepTheValueOfThePreviousFile() throws IOException
     {
         write(

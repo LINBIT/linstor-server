@@ -58,6 +58,51 @@ public class H2DsyncFilePathTest
     }
 
     @Test
+    public void durabilityOptionsAreAppendedAndSelectDsync()
+    {
+        assertEquals(
+            "jdbc:h2:dsync:/var/lib/linstor/linstordb;WRITE_DELAY=0;RETENTION_TIME=0",
+            H2FormatUtils.withDurabilityOptions("jdbc:h2:/var/lib/linstor/linstordb", 0, 0)
+        );
+        assertEquals(
+            "jdbc:h2:dsync:/var/lib/linstor/linstordb;WRITE_DELAY=0;RETENTION_TIME=1000",
+            H2FormatUtils.withDurabilityOptions("jdbc:h2:/var/lib/linstor/linstordb", 0, 1000)
+        );
+    }
+
+    @Test
+    public void nonZeroWriteDelayDoesNotSelectDsync()
+    {
+        assertEquals(
+            "jdbc:h2:/var/lib/linstor/linstordb;WRITE_DELAY=500;RETENTION_TIME=45000",
+            H2FormatUtils.withDurabilityOptions("jdbc:h2:/var/lib/linstor/linstordb", 500, 45000)
+        );
+    }
+
+    @Test
+    public void optionsInTheUrlTakePrecedence()
+    {
+        assertEquals(
+            "jdbc:h2:/var/lib/linstor/linstordb;write_delay=500;RETENTION_TIME=0",
+            H2FormatUtils.withDurabilityOptions("jdbc:h2:/var/lib/linstor/linstordb;write_delay=500", 0, 0)
+        );
+        assertEquals(
+            "jdbc:h2:dsync:/var/lib/linstor/linstordb;RETENTION_TIME=45000;WRITE_DELAY=0",
+            H2FormatUtils.withDurabilityOptions("jdbc:h2:/var/lib/linstor/linstordb;RETENTION_TIME=45000", 0, 0)
+        );
+    }
+
+    @Test
+    public void durabilityOptionsKeepNonFileUrls()
+    {
+        assertEquals("jdbc:h2:mem:linstor", H2FormatUtils.withDurabilityOptions("jdbc:h2:mem:linstor", 0, 0));
+        assertEquals(
+            "jdbc:postgresql://host/db",
+            H2FormatUtils.withDurabilityOptions("jdbc:postgresql://host/db", 0, 0)
+        );
+    }
+
+    @Test
     public void basePathIgnoresDsyncPrefix()
     {
         assertEquals(

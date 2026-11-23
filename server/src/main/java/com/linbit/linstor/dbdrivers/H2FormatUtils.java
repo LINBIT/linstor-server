@@ -24,6 +24,8 @@ public final class H2FormatUtils
     private static final String JDBC_H2_PREFIX = "jdbc:h2:";
     private static final String FILE_PREFIX = "file:";
     private static final String DSYNC_PREFIX = H2DsyncFilePath.SCHEME + ":";
+    private static final String OPT_WRITE_DELAY = "WRITE_DELAY";
+    private static final String OPT_RETENTION_TIME = "RETENTION_TIME";
     private static final String[] NON_FILE_SUBPROTOCOLS = {"mem:", "tcp:", "ssl:", "zip:"};
 
     /*
@@ -70,6 +72,55 @@ public final class H2FormatUtils
             if (!nonFile)
             {
                 result = Paths.get(path);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Adds the options that make commits of a file-based H2 database durable to the given jdbc:h2 URL:
+     * WRITE_DELAY and RETENTION_TIME (unless the URL already sets them), and, if the resulting WRITE_DELAY
+     * is 0, the "dsync:" prefix (see {@link #toDsyncUrl(String)}). With a WRITE_DELAY other than 0 H2
+     * does not write on commit, so O_DSYNC would only slow down H2's background writes.
+     *
+     * @return the modified URL, or the unmodified URL if it is not a file-based H2 URL
+     */
+    public static String withDurabilityOptions(String connectionUrl, int writeDelayMs, int retentionTimeMs)
+    {
+        String result = connectionUrl;
+        if (h2DbBasePathFromUrl(connectionUrl) != null)
+        {
+            @Nullable String urlWriteDelay = urlOption(connectionUrl, OPT_WRITE_DELAY);
+            if (urlWriteDelay == null)
+            {
+                result += ";" + OPT_WRITE_DELAY + "=" + writeDelayMs;
+                urlWriteDelay = Integer.toString(writeDelayMs);
+            }
+            if (urlOption(connectionUrl, OPT_RETENTION_TIME) == null)
+            {
+                result += ";" + OPT_RETENTION_TIME + "=" + retentionTimeMs;
+            }
+            if (urlWriteDelay.trim().equals("0"))
+            {
+                result = toDsyncUrl(result);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @return the value of the given ";KEY=value" option of a jdbc:h2 URL, or null if the URL does not set it
+     */
+    private static @Nullable String urlOption(String connectionUrl, String key)
+    {
+        @Nullable String result = null;
+        String[] parts = connectionUrl.split(";", -1);
+        for (int idx = 1; idx < parts.length; idx++)
+        {
+            int eqIdx = parts[idx].indexOf('=');
+            if (eqIdx > 0 && parts[idx].substring(0, eqIdx).trim().equalsIgnoreCase(key))
+            {
+                result = parts[idx].substring(eqIdx + 1);
             }
         }
         return result;

@@ -19,6 +19,10 @@ public class CtrlConfig extends LinstorConfig
     private @Nullable String dbClientCertificate;
     private @Nullable String dbClientKeyPkcs8Pem;
     private @Nullable String dbClientKeyPassword;
+    /** H2 only: WRITE_DELAY in ms, 0 makes H2 write the changes of a transaction on commit */
+    private int dbJdbcWriteDelay;
+    /** H2 only: RETENTION_TIME in ms, how long H2 keeps old versions of changed data in the database file */
+    private int dbJdbcRetentionTime;
 
     private @Nullable String dbInMemory;
     private boolean dbDisableVersionCheck;
@@ -85,6 +89,9 @@ public class CtrlConfig extends LinstorConfig
     {
         super.applyDefaultValues();
         setDbConnectionUrl("jdbc:h2:/var/lib/linstor/linstordb");
+        // no field initializers for these: they would run after the super constructor applied the toml values
+        setDbJdbcWriteDelay(0);
+        setDbJdbcRetentionTime(0);
         setDbDisableVersionCheck(false);
 
         setLogRestAccessLogPath("rest-access.log");
@@ -153,6 +160,22 @@ public class CtrlConfig extends LinstorConfig
         if (dbConnectionUrlRef != null)
         {
             dbConnectionUrl = dbConnectionUrlRef;
+        }
+    }
+
+    public void setDbJdbcWriteDelay(@Nullable Integer dbJdbcWriteDelayRef)
+    {
+        if (dbJdbcWriteDelayRef != null)
+        {
+            dbJdbcWriteDelay = dbJdbcWriteDelayRef;
+        }
+    }
+
+    public void setDbJdbcRetentionTime(@Nullable Integer dbJdbcRetentionTimeRef)
+    {
+        if (dbJdbcRetentionTimeRef != null)
+        {
+            dbJdbcRetentionTime = dbJdbcRetentionTimeRef;
         }
     }
 
@@ -393,6 +416,16 @@ public class CtrlConfig extends LinstorConfig
     public @Nullable String getDbConnectionUrl()
     {
         return dbConnectionUrl;
+    }
+
+    public int getDbJdbcWriteDelay()
+    {
+        return dbJdbcWriteDelay;
+    }
+
+    public int getDbJdbcRetentionTime()
+    {
+        return dbJdbcRetentionTime;
     }
 
     public @Nullable String getDbCaCertificate()

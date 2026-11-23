@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: rejects unknown network interfaces also when creating nodes and resources
 - Satellite: clones and thick LVM snapshot restores copy with `qemu-img` if installed, with `dd` otherwise;
   see the new properties `Clone/Tool` and `Clone/ParallelRequests`
+- H2 database now syncs on every commit. Can reduce performance but commits are no longer lost from the last
+  30s after an abrupt shutdown (like a power-outage).
 
 ### Fixed
 

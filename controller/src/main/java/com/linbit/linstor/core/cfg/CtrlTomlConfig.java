@@ -68,6 +68,8 @@ public class CtrlTomlConfig
         private @Nullable String user;
         private @Nullable String password;
         private @Nullable String connection_url;
+        private @Nullable Integer jdbc_write_delay;
+        private @Nullable Integer jdbc_retention_time;
         private @Nullable String ca_certificate;
         private @Nullable String client_certificate;
         /**
@@ -85,6 +87,8 @@ public class CtrlTomlConfig
             cfg.setDbUser(user);
             cfg.setDbPassword(password);
             cfg.setDbConnectionUrl(connection_url);
+            cfg.setDbJdbcWriteDelay(jdbc_write_delay);
+            cfg.setDbJdbcRetentionTime(jdbc_retention_time);
             cfg.setDbCaCertificate(ca_certificate);
             cfg.setDbClientCertificate(client_certificate);
             cfg.setDbClientKeyPkcs8Pem(client_key_pkcs8_pem != null ? client_key_pkcs8_pem : client_key_pcks8_pem);

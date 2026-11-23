@@ -128,6 +128,16 @@ public class LinstorConfigTool
                 ## jdbc connection url
                 # connection_url = "jdbc:h2:/var/lib/linstor/linstordb"
 
+                ## only for the file based h2 database, both in milliseconds:
+                ## jdbc_write_delay = 0 makes a commit wait until its changes are on stable storage
+                ## (the database file is then opened with O_DSYNC). h2's own default is 500.
+                ## jdbc_retention_time is how long h2 keeps old versions of changed data in the
+                ## database file. h2's own default is 45000, which lets the file grow considerably
+                ## in combination with jdbc_write_delay = 0.
+                ## a WRITE_DELAY or RETENTION_TIME option in the connection_url takes precedence.
+                # jdbc_write_delay = 0
+                # jdbc_retention_time = 0
+
                 ## if you use TLS with crd
                 # ca_certificate = "ca.pem"
                 # client_certificate = "client.pem"

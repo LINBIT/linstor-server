@@ -148,10 +148,14 @@ public class DbConnectionPool implements ControllerSQLDatabase
                 dbConnectionUrl += ";DB_CLOSE_ON_EXIT=FALSE";
             }
 
-            // Open the database file with O_DSYNC. Combined with WRITE_DELAY=0 a commit only returns once
-            // its data is on stable storage. No effect on non-file URLs (mem:, tcp:, ...).
+            // With the default WRITE_DELAY=0 the database file is opened with O_DSYNC, so that a commit only
+            // returns once its data is on stable storage. No effect on non-file URLs (mem:, tcp:, ...).
             H2DsyncFilePath.register();
-            dbConnectionUrl = H2FormatUtils.toDsyncUrl(dbConnectionUrl);
+            dbConnectionUrl = H2FormatUtils.withDurabilityOptions(
+                dbConnectionUrl,
+                linstorConfig.getDbJdbcWriteDelay(),
+                linstorConfig.getDbJdbcRetentionTime()
+            );
         }
 
         errorLog.logInfo("SQL database connection URL is \"%s\"", dbConnectionUrl);
