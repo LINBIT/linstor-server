@@ -109,6 +109,16 @@ public class ApiCallRcRestUtils
         return builder.entity(toJSONCatch(apiCallRc)).type(MediaType.APPLICATION_JSON).build();
     }
 
+    /**
+     * Builds a response with exactly the given status. In contrast to
+     * {@link #toResponse(ApiCallRc, Response.Status)} the status is not derived from the return codes, which would
+     * turn every error entry without a more specific mapping into a 500.
+     */
+    public static Response toResponseWithStatus(ApiCallRc apiCallRc, Response.Status status)
+    {
+        return Response.status(status).entity(toJSONCatch(apiCallRc)).type(MediaType.APPLICATION_JSON).build();
+    }
+
     public static void handleJsonParseException(IOException ioexc, AsyncResponse asyncResponse)
     {
         ApiCallRcImpl apiCallRc = new ApiCallRcImpl();

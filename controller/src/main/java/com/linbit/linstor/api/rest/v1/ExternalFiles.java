@@ -1,6 +1,7 @@
 package com.linbit.linstor.api.rest.v1;
 
 import com.linbit.linstor.api.ApiCallRc;
+import com.linbit.linstor.api.ApiCallRcImpl;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.pojo.ExternalFilePojo;
 import com.linbit.linstor.api.rest.v1.serializer.Json;
@@ -168,11 +169,14 @@ public class ExternalFiles
                         throw new RuntimeException(exc);
                     }
                 })
-                .switchIfEmpty(reactor.core.publisher.Mono.just(
-                    Response.status(Response.Status.SERVICE_UNAVAILABLE)
-                        .entity("{\"message\": \"Satellite not connected\"}")
-                        .type(MediaType.APPLICATION_JSON)
-                        .build()
+                .switchIfEmpty(reactor.core.publisher.Mono.fromSupplier(
+                    () -> ApiCallRcRestUtils.toResponseWithStatus(
+                        ApiCallRcImpl.singleApiCallRc(
+                            ApiConsts.FAIL_NOT_CONNECTED,
+                            "Satellite '" + nodeName + "' is not connected"
+                        ),
+                        Response.Status.SERVICE_UNAVAILABLE
+                    )
                 ))
         );
     }

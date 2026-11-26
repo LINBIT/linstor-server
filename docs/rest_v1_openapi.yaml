@@ -1774,6 +1774,8 @@ paths:
                 $ref: '#/components/schemas/ResourceDefinitionCloneStarted'
         '400':
           $ref: '#/components/responses/InvalidInput'
+        '404':
+          $ref: '#/components/responses/ObjectNotFound'
         '500':
           $ref: '#/components/responses/OperationFailed'
       requestBody:
@@ -6656,8 +6658,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExtFileStatusResult'
+        '404':
+          $ref: '#/components/responses/ObjectNotFound'
         '503':
           description: Satellite not connected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiCallRcList'
   /v1/queries/resource-groups/query-all-size-info:
     post:
       tags:
@@ -6844,7 +6852,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ApiCallRc'
+            $ref: '#/components/schemas/ApiCallRcList'
   schemas:
     ApiCallRc:
       description: Common api reply structure

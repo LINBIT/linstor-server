@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   see the new properties `Clone/Tool` and `Clone/ParallelRequests`
 - H2 database now syncs on every commit. Can reduce performance but commits are no longer lost from the last
   30s after an abrupt shutdown (like a power-outage).
+- REST: errors of the clone, external file status and drbd-reactorctl endpoints are now returned as a list of
+  ApiCallRc, like on all other endpoints
 
 ### Fixed
 

@@ -320,23 +320,33 @@ public class ResourceDefinitions
                     ApiCallRcImpl flatApiCallRc = new ApiCallRcImpl(
                         apiCallRcList.stream().flatMap(Collection::stream).collect(Collectors.toList())
                     );
-                    Response.ResponseBuilder builder = Response.status(flatApiCallRc.hasErrors() ?
-                        Response.Status.INTERNAL_SERVER_ERROR : Response.Status.CREATED);
-                    String reportedCloneName = StringUtils.isEmpty(clonedName) ? "__invalid_name__" : clonedName;
-                    try
+                    Response response;
+                    if (flatApiCallRc.hasErrors())
                     {
-                        builder.entity(
-                            objectMapper.writeValueAsString(
-                                Json.resourceDefCloneStarted(srcName, reportedCloneName, flatApiCallRc)
-                            )
-                        );
+                        // errors are answered with the plain ApiCallRc list, like on every other endpoint; only a
+                        // started clone is answered with a ResourceDefinitionCloneStarted
+                        response = ApiCallRcRestUtils.toResponse(flatApiCallRc, Response.Status.INTERNAL_SERVER_ERROR);
                     }
-                    catch (JsonProcessingException exc)
+                    else
                     {
-                        errorReporter.reportError(exc);
-                        return Response.serverError().build();
+                        String reportedCloneName = StringUtils.isEmpty(clonedName) ? "__invalid_name__" : clonedName;
+                        try
+                        {
+                            response = Response.status(Response.Status.CREATED)
+                                .entity(
+                                    objectMapper.writeValueAsString(
+                                        Json.resourceDefCloneStarted(srcName, reportedCloneName, flatApiCallRc)
+                                    )
+                                )
+                                .build();
+                        }
+                        catch (JsonProcessingException exc)
+                        {
+                            errorReporter.reportError(exc);
+                            response = Response.serverError().build();
+                        }
                     }
-                    return builder.build();
+                    return response;
                 }
             );
     }

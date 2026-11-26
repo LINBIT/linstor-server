@@ -756,11 +756,7 @@ public class Nodes
             );
             if (execReq.nodes == null || execReq.nodes.isEmpty())
             {
-                asyncResponse.resume(
-                    Response.status(Response.Status.BAD_REQUEST)
-                        .entity("{\"error\":\"'nodes' must be a non-empty list\"}")
-                        .build()
-                );
+                asyncResponse.resume(invalidReactorRequest("'nodes' must be a non-empty list"));
                 return;
             }
             doExecDrbdReactor(
@@ -787,20 +783,12 @@ public class Nodes
             );
             if (execReq.nodes == null || execReq.nodes.isEmpty())
             {
-                asyncResponse.resume(
-                    Response.status(Response.Status.BAD_REQUEST)
-                        .entity("{\"error\":\"'nodes' must be a non-empty list\"}")
-                        .build()
-                );
+                asyncResponse.resume(invalidReactorRequest("'nodes' must be a non-empty list"));
                 return;
             }
             if (execReq.config == null || execReq.config.isEmpty())
             {
-                asyncResponse.resume(
-                    Response.status(Response.Status.BAD_REQUEST)
-                        .entity("{\"error\":\"'config' is required\"}")
-                        .build()
-                );
+                asyncResponse.resume(invalidReactorRequest("'config' is required"));
                 return;
             }
             DrbdReactorCommand cmd = (command == DrbdReactorCommand.DISABLE && execReq.now)
@@ -811,6 +799,14 @@ public class Nodes
         {
             ApiCallRcRestUtils.handleJsonParseException(exc, asyncResponse);
         }
+    }
+
+    private static Response invalidReactorRequest(String message)
+    {
+        return ApiCallRcRestUtils.toResponseWithStatus(
+            ApiCallRcImpl.singleApiCallRc(ApiConsts.FAIL_INVLD_REQUEST, message),
+            Response.Status.BAD_REQUEST
+        );
     }
 
     private void doExecDrbdReactor(
