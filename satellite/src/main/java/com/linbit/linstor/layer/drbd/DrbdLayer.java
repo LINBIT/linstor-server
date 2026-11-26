@@ -1731,7 +1731,7 @@ public class DrbdLayer implements DeviceLayer
 
     private boolean hasExternalMd(DrbdVlmData<Resource> drbdVlmData)
     {
-        return drbdVlmData.getMetaDiskPath() != null;
+        return drbdVlmData.getExtMetaDiskPath() != null;
     }
 
     private boolean hasExternalMd(DrbdRscData<?> drbdRscDataRef)
@@ -1743,7 +1743,7 @@ public class DrbdLayer implements DeviceLayer
         throws VolumeException
     {
         boolean externalMd = hasExternalMd(drbdVlmData);
-        String metaDiskPath = externalMd ? drbdVlmData.getMetaDiskPath() : drbdVlmData.getDataDevice();
+        @Nullable String metaDiskPath = drbdVlmData.getDeviceWithMetadata();
 
         boolean hasMetaData = false;
         if (metaDiskPath != null)
@@ -1943,7 +1943,7 @@ public class DrbdLayer implements DeviceLayer
 
             if (runSetGi)
             {
-                String metaDiskPath = drbdVlmData.getMetaDiskPath();
+                @Nullable String metaDiskPath = drbdVlmData.getExtMetaDiskPath();
                 boolean internal = false;
                 if (metaDiskPath == null)
                 {

@@ -1099,20 +1099,20 @@ public class ConfFileBuilder
                 }
             }
             final String metaDisk;
-            if (vlmData.getMetaDiskPath() == null)
+            if (vlmData.getExtMetaDiskPath() == null)
             {
                 metaDisk = "internal";
             }
             else
             {
-                String tmpMeta = vlmData.getMetaDiskPath();
+                String tmpMeta = vlmData.getExtMetaDiskPath();
                 if (tmpMeta.trim().isEmpty())
                 {
                     metaDisk = "internal";
                 }
                 else
                 {
-                    metaDisk = vlmData.getMetaDiskPath();
+                    metaDisk = vlmData.getExtMetaDiskPath();
                 }
             }
 

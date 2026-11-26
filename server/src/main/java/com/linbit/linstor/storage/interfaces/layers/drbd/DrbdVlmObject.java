@@ -6,7 +6,7 @@ import com.linbit.linstor.storage.interfaces.categories.resource.VlmLayerObject;
 public interface DrbdVlmObject<RSC extends AbsResource<RSC>>
     extends VlmLayerObject<RSC>
 {
-    String getMetaDiskPath();
+    String getExtMetaDiskPath();
 
     String getDiskState();
 }

@@ -122,7 +122,7 @@ public class DrbdVlmData<RSC extends AbsResource<RSC>>
     }
 
     @Override
-    public @Nullable String getMetaDiskPath()
+    public @Nullable String getExtMetaDiskPath()
     {
         String metaDiskPath;
         if (getExternalMetaDataStorPool() == null)
@@ -143,6 +143,28 @@ public class DrbdVlmData<RSC extends AbsResource<RSC>>
             }
         }
         return metaDiskPath;
+    }
+
+    /**
+     * <p>Unlike {@link #getExtMetaDiskPath()} this method might return the data device in case we have internal
+     * metadata.</p>
+     * <p>In other words, this method returns the device that contains the metadata, which is the external metadata
+     * device in case of external metadata or the data device in case of internal metadata</p>
+     * <p>This method can still return {@code null} if neither is known / set, which can happen for example before the
+     * DrbdLayer had a chance to populate those paths</p>
+     */
+    public @Nullable String getDeviceWithMetadata()
+    {
+        @Nullable String ret = null;
+        if (isUsingExternalMetaData())
+        {
+            ret = getExtMetaDiskPath();
+        }
+        else
+        {
+            ret = getDataDevice();
+        }
+        return ret;
     }
 
     public boolean isUsingExternalMetaData()
@@ -261,7 +283,7 @@ public class DrbdVlmData<RSC extends AbsResource<RSC>>
             devicePath.get(),
             getDataDevice(),
             externalMetaDataStorPoolName,
-            getMetaDiskPath(),
+            getExtMetaDiskPath(),
             allocatedSize.get(),
             usableSize.get(),
             diskState,

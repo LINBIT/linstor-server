@@ -116,7 +116,7 @@ public class DrbdInvalidateUtils
         try
         {
             errorReporter.logInfo("Wiping superblock of external metadata of vlm: %s", drbdVlmDataRef.getIdentifier());
-            MdSuperblockBuffer.wipe(extCmdFactory, drbdVlmDataRef.getMetaDiskPath(), true);
+            MdSuperblockBuffer.wipe(extCmdFactory, drbdVlmDataRef.getExtMetaDiskPath(), true);
             drbdVlmDataRef.setCheckMetaData(true);
         }
         catch (IOException exc)
@@ -143,7 +143,7 @@ public class DrbdInvalidateUtils
             ))
             {
                 @Nullable VlmProviderObject<Resource> storVlmData = storRscData.getVlmProviderObject(vlmNr);
-                @Nullable String metaDiskPath = drbdVlmDataRef.getMetaDiskPath();
+                @Nullable String metaDiskPath = drbdVlmDataRef.getExtMetaDiskPath();
                 try
                 {
                     if (storVlmData != null &&

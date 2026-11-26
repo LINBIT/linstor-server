@@ -606,7 +606,7 @@ public class DrbdAdm
         throws ExtCmdFailedException
     {
         boolean internal = false;
-        @Nullable String metaDisk = drbdVlmData.getMetaDiskPath();
+        @Nullable String metaDisk = drbdVlmData.getExtMetaDiskPath();
         if (metaDisk == null)
         {
             metaDisk = drbdVlmData.getDataDevice();
