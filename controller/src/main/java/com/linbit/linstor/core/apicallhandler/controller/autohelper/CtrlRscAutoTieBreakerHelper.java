@@ -135,7 +135,7 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
                 isAutoTieBreakerEnabled = true;
             }
             @Nullable Resource tieBreaker = getTieBreaker(ctx.rscDfn);
-            boolean shouldTieBreakerExist = isAutoTieBreakerEnabled && shouldTieBreakerExist(ctx.rscDfn);
+            boolean shouldTieBreakerExist = isAutoTieBreakerEnabled && shouldTieBreakerExist(ctx.rscDfn, true);
             if (shouldTieBreakerExist)
             {
                 if (tieBreaker == null)
@@ -316,7 +316,10 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         if (rscRef.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS))
         {
             final ResourceDefinition rscDfn = ctxRef.rscDfn;
-            final Predicate<StorPool> isEligibleTieBreakerStorPool = getEligibleTieBreakerStorPoolPredicate(rscDfn);
+            final Predicate<StorPool> isEligibleTieBreakerStorPool = getEligibleTieBreakerStorPoolPredicate(
+                rscDfn,
+                true
+            );
             couldTakeover = LayerVlmUtils.getStorPools(rscRef)
                 .stream()
                 .allMatch(isEligibleTieBreakerStorPool);
@@ -444,7 +447,24 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         return tieBreaker;
     }
 
-    private boolean shouldTieBreakerExist(ResourceDefinition rscDfn)
+    /**
+     * Whether the auto-tiebreaker wants a tiebreaker for the given resource definition, but there is none. This is
+     * the rule of {@link #manage(AutoHelperContext)}, so nothing is missing if the auto-tiebreaker is disabled, also
+     * if LINSTOR disabled it as the tiebreaker was deleted by hand. A tiebreaker that exists counts as present, also
+     * if its node is offline or evicted.
+     * <p>
+     * Does not log, as this runs for every metrics scrape.
+     */
+    boolean isTieBreakerMissing(ResourceDefinition rscDfn)
+    {
+        return isAutoTieBreakerEnabled(rscDfn) && getTieBreaker(rscDfn) == null &&
+            shouldTieBreakerExist(rscDfn, false);
+    }
+
+    /**
+     * @param logRef whether to log why a diskless resource is not eligible as tiebreaker
+     */
+    private boolean shouldTieBreakerExist(ResourceDefinition rscDfn, boolean logRef)
     {
         long diskfulDrbdCount = 0;
         long disklessDrbdCount = 0;
@@ -452,7 +472,8 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         if (CtrlRscAutoQuorumHelper.isQuorumEnabled(getPrioProps(rscDfn)) ||
             CtrlRscAutoQuorumHelper.isAutoQuorumEnabled(getPrioProps(rscDfn)))
         {
-            Predicate<StorPool> isEligibleTieBreakerStorPool = getEligibleTieBreakerStorPoolPredicate(rscDfn);
+            // only built once a diskless resource has to be checked, as this also runs for every metrics scrape
+            @Nullable Predicate<StorPool> isEligibleTieBreakerStorPool = null;
 
             Iterator<Resource> rscIt = rscDfn.iterateResource();
             while (rscIt.hasNext())
@@ -465,16 +486,22 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
                 {
                     if (rscFlags.isSet(Resource.Flags.DRBD_DISKLESS))
                     {
-                        boolean eligibleStoragePool = LayerVlmUtils.getStorPools(rsc)
-                            .stream()
-                            .allMatch(isEligibleTieBreakerStorPool);
-                        if (eligibleStoragePool && !rscFlags.isSet(Resource.Flags.TIE_BREAKER) &&
-                            !DrbdLayerUtils.isDrbdClient(rsc))
+                        if (!rscFlags.isSet(Resource.Flags.TIE_BREAKER) && !DrbdLayerUtils.isDrbdClient(rsc))
                         {
-                            // We only count non-tie-breaker diskless resource, which are also "eligible"
-                            // to be tiebreakers, i.e. the autoplacer could have chosen this node, assuming
-                            // it only saw the diskful resources.
-                            disklessDrbdCount++;
+                            if (isEligibleTieBreakerStorPool == null)
+                            {
+                                isEligibleTieBreakerStorPool = getEligibleTieBreakerStorPoolPredicate(
+                                    rscDfn,
+                                    logRef
+                                );
+                            }
+                            if (LayerVlmUtils.getStorPools(rsc).stream().allMatch(isEligibleTieBreakerStorPool))
+                            {
+                                // We only count non-tie-breaker diskless resource, which are also "eligible"
+                                // to be tiebreakers, i.e. the autoplacer could have chosen this node, assuming
+                                // it only saw the diskful resources.
+                                disklessDrbdCount++;
+                            }
                         }
                     }
                     else
@@ -487,7 +514,10 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         return diskfulDrbdCount >= 2 && diskfulDrbdCount % 2 == 0 && disklessDrbdCount == 0;
     }
 
-    private Predicate<StorPool> getEligibleTieBreakerStorPoolPredicate(ResourceDefinition rscDfn)
+    /**
+     * @param logRef whether to log why a storage pool is not eligible
+     */
+    private Predicate<StorPool> getEligibleTieBreakerStorPoolPredicate(ResourceDefinition rscDfn, boolean logRef)
     {
         List<Node> alreadyDeployedDiskfulNodes = new ArrayList<>();
 
@@ -529,6 +559,7 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
                 true,
                 BlockSizeConsts.DFLT_PHY_IO_SIZE
             );
+            selectionManager.setLogNotSelecting(logRef);
             ret = selectionManager::isAllowed;
         }
         catch (SelectionException selExc)
@@ -538,12 +569,15 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
             // abort the operation that triggered it (e.g. a manual 'resource create'), so we degrade gracefully
             // and treat no storage pool as an eligible tiebreaker location. Actually placing a tiebreaker in such
             // a situation - by relaxing the offending rule - is handled separately in getStorPoolForTieBreaker.
-            errorReporter.logTrace(
-                "Auto-tiebreaker: cannot evaluate tiebreaker eligibility for %s because the autoplace rules are " +
-                    "currently undecidable: %s",
-                getRscDfnDescriptionInline(rscDfn),
-                selExc.getMessage()
-            );
+            if (logRef)
+            {
+                errorReporter.logTrace(
+                    "Auto-tiebreaker: cannot evaluate tiebreaker eligibility for %s because the autoplace rules " +
+                        "are currently undecidable: %s",
+                    getRscDfnDescriptionInline(rscDfn),
+                    selExc.getMessage()
+                );
+            }
             ret = ignoredStorPool -> false;
         }
 

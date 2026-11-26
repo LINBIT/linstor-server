@@ -8,8 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Prometheus: New metric `linstor_resource_definition_tiebreaker_missing` reports resource definitions that should
+  have an auto-tiebreaker but have none
+
 ### Changed
 
+- Prometheus: `linstor_resource_flag` also exports the resource flags `DRBD_DISKLESS` and `TIE_BREAKER`
 - Controller: checks EBS tags against the AWS limits, and the EBS remote of a storage pool also on modify
 - Controller: rejects unknown network interfaces also when creating nodes and resources
 - Satellite: clones and thick LVM snapshot restores copy with `qemu-img` if installed, with `dd` otherwise;

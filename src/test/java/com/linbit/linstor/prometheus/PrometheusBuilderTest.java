@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.Assert;
@@ -43,6 +44,7 @@ public class PrometheusBuilderTest
         PrometheusBuilder pmb = new PrometheusBuilder(errReporter);
 
         final String promText = pmb.build(
+                null,
                 null,
                 null,
                 new ResourceList(),
@@ -111,6 +113,7 @@ public class PrometheusBuilderTest
         final String promText = pmb.build(
             nodeList,
             rscDfns,
+            null,
             new ResourceList(),
             null,
             null,
@@ -174,7 +177,7 @@ public class PrometheusBuilderTest
 
         nodeList.add(nodeWithFlags("deleting", Node.Flags.DELETE.flagValue | Node.Flags.QIGNORE.flagValue));
 
-        final String promText = pmb.build(nodeList, null, null, null, null, 1, System.currentTimeMillis());
+        final String promText = pmb.build(nodeList, null, null, null, null, null, 1, System.currentTimeMillis());
 
         // every user-visible flag is exported for every node, set or not
         for (String node : new String[] {"plain", "evacuating", "evicted", "deleting"})
@@ -306,7 +309,7 @@ public class PrometheusBuilderTest
         rl.putSatelliteState(new NodeName("n2"), n2);
         rl.putSatelliteState(new NodeName("n3"), n3);
 
-        final String promText = pmb.build(null, null, rl, null, null, 1, System.currentTimeMillis());
+        final String promText = pmb.build(null, null, null, rl, null, null, 1, System.currentTimeMillis());
 
         Assert.assertEquals("1.0", resourceOpenValue(promText, "r1", "n1"));
         Assert.assertEquals("0.0", resourceOpenValue(promText, "r1", "n2"));
@@ -337,7 +340,7 @@ public class PrometheusBuilderTest
         n1.setOnVolume(new ResourceName("drbd"), new VolumeNumber(0), SatelliteVolumeState::setDiskState, "UpToDate");
         rl.putSatelliteState(new NodeName("n1"), n1);
 
-        final String promText = pmb.build(null, null, rl, null, null, 1, System.currentTimeMillis());
+        final String promText = pmb.build(null, null, null, rl, null, null, 1, System.currentTimeMillis());
 
         Assert.assertEquals("1.0", volumeStateValue(promText, "drbd", "n1"));
         // a disk state is expected but missing
@@ -354,14 +357,16 @@ public class PrometheusBuilderTest
         PrometheusBuilder pmb = new PrometheusBuilder(new StderrErrorReporter("Test"));
 
         ResourceList rl = new ResourceList();
-        rl.addResource(rscApi("r1", "plain", Resource.Flags.DRBD_DISKLESS.flagValue, Collections.emptyList()));
+        rl.addResource(rscApi("r1", "plain", 0, Collections.emptyList()));
+        rl.addResource(rscApi("r1", "diskless", Resource.Flags.DRBD_DISKLESS.flagValue, Collections.emptyList()));
+        rl.addResource(rscApi("r1", "tiebreaker", Resource.Flags.TIE_BREAKER.flagValue, Collections.emptyList()));
         rl.addResource(rscApi("r1", "inactive", Resource.Flags.INACTIVE.flagValue, Collections.emptyList()));
         rl.addResource(
             rscApi("r1", "permanently", Resource.Flags.INACTIVE_PERMANENTLY.flagValue, Collections.emptyList())
         );
         rl.addResource(rscApi("r1", "evicted", Resource.Flags.EVICTED.flagValue, Collections.emptyList()));
 
-        final String promText = pmb.build(null, null, rl, null, null, 1, System.currentTimeMillis());
+        final String promText = pmb.build(null, null, null, rl, null, null, 1, System.currentTimeMillis());
 
         Assert.assertEquals("0.0", resourceFlagValue(promText, "r1", "plain", Resource.Flags.INACTIVE));
         Assert.assertEquals("0.0", resourceFlagValue(promText, "r1", "plain", Resource.Flags.EVICTED));
@@ -372,7 +377,58 @@ public class PrometheusBuilderTest
         // EVICTED includes the INACTIVE bit
         Assert.assertEquals("1.0", resourceFlagValue(promText, "r1", "evicted", Resource.Flags.INACTIVE));
         Assert.assertEquals("1.0", resourceFlagValue(promText, "r1", "evicted", Resource.Flags.EVICTED));
+        Assert.assertEquals("0.0", resourceFlagValue(promText, "r1", "plain", Resource.Flags.DRBD_DISKLESS));
+        Assert.assertEquals("0.0", resourceFlagValue(promText, "r1", "plain", Resource.Flags.TIE_BREAKER));
+        Assert.assertEquals("1.0", resourceFlagValue(promText, "r1", "diskless", Resource.Flags.DRBD_DISKLESS));
+        Assert.assertEquals("0.0", resourceFlagValue(promText, "r1", "diskless", Resource.Flags.TIE_BREAKER));
+        // TIE_BREAKER includes the DRBD_DISKLESS bits
+        Assert.assertEquals("1.0", resourceFlagValue(promText, "r1", "tiebreaker", Resource.Flags.DRBD_DISKLESS));
+        Assert.assertEquals("1.0", resourceFlagValue(promText, "r1", "tiebreaker", Resource.Flags.TIE_BREAKER));
         // only the exported flags
-        Assert.assertNull(resourceFlagValue(promText, "r1", "plain", Resource.Flags.DRBD_DISKLESS));
+        Assert.assertNull(resourceFlagValue(promText, "r1", "plain", Resource.Flags.DELETE));
+    }
+
+    @Test
+    public void testTieBreakerMissing() throws Exception
+    {
+        PrometheusBuilder pmb = new PrometheusBuilder(new StderrErrorReporter("Test"));
+
+        List<ResourceDefinitionApi> rscDfns = List.of(rscDfnApi("missing"), rscDfnApi("fine"));
+
+        String promText = pmb.build(
+            null, rscDfns, Set.of("missing"), null, null, null, 1, System.currentTimeMillis()
+        );
+
+        Assert.assertEquals("1.0", tieBreakerMissingValue(promText, "missing"));
+        Assert.assertEquals("0.0", tieBreakerMissingValue(promText, "fine"));
+
+        // not written at all if it was not gathered
+        promText = pmb.build(null, rscDfns, null, null, null, null, 1, System.currentTimeMillis());
+        Assert.assertFalse(promText.contains("linstor_resource_definition_tiebreaker_missing"));
+    }
+
+    private static ResourceDefinitionApi rscDfnApi(String rscName)
+    {
+        return new RscDfnPojo(
+            UUID.randomUUID(),
+            new RscGrpPojo(UUID.randomUUID(), "DfltRscGrp", "", Collections.emptyMap(), Collections.emptyList(), null,
+                null),
+            rscName,
+            null,
+            0,
+            Collections.emptyMap(),
+            Collections.emptyList(),
+            Collections.emptyList()
+        );
+    }
+
+    private static @Nullable String tieBreakerMissingValue(String promText, String rscName)
+    {
+        return sampleValue(
+            promText,
+            "linstor_resource_definition_tiebreaker_missing",
+            "name=\"" + rscName + "\"",
+            "resource_group=\"DfltRscGrp\""
+        );
     }
 }

@@ -39,6 +39,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import io.prometheus.client.CollectorRegistry;
@@ -58,8 +59,11 @@ public class PrometheusBuilder
 
     private static final String RSC_FLAG_HELP = "1 if the resource flag is set, 0 otherwise";
     private static final Resource.Flags[] EXPORTED_RSC_FLAGS = {
-        Resource.Flags.INACTIVE, Resource.Flags.EVICTED
+        Resource.Flags.INACTIVE, Resource.Flags.EVICTED, Resource.Flags.DRBD_DISKLESS, Resource.Flags.TIE_BREAKER
     };
+
+    private static final String TIEBREAKER_MISSING_HELP =
+        "1 if the auto-tiebreaker wants a tiebreaker for the resource definition but there is none, 0 otherwise";
 
     private static final String RSC_OPEN_HELP =
         "-1=\"unknown\", 0=\"not open\", 1=\"a DRBD device is open (also read-only on a Secondary)\"";
@@ -253,6 +257,8 @@ public class PrometheusBuilder
     /**
      * Writes the INACTIVE and EVICTED flag of every resource as 0/1, so that dashboards can leave out resources that
      * are deliberately down. EVICTED includes the INACTIVE bit, so an evicted resource is also reported as inactive.
+     * DRBD_DISKLESS and TIE_BREAKER tell the replicas, the diskless resources and the tiebreaker of a resource
+     * definition apart. TIE_BREAKER includes the DRBD_DISKLESS bits, so a tiebreaker is also reported as diskless.
      */
     private static void writeResourceFlags(TextFormat tf, ResourceList rl)
     {
@@ -374,6 +380,8 @@ public class PrometheusBuilder
      *
      * @param nodeApiList node list included in the report
      * @param rscDfns resource definition included in the report
+     * @param rscDfnsMissingTieBreaker names of the resource definitions the auto-tiebreaker wants a tiebreaker for,
+     *     but that have none
      * @param rl resource list included in the report
      * @param storagePoolList storage pool list included in the report
      * @param errorReports error report result for counting statistics
@@ -385,6 +393,7 @@ public class PrometheusBuilder
     public String build(
         @Nullable final List<NodeApi> nodeApiList,
         @Nullable final List<ResourceDefinitionApi> rscDfns,
+        @Nullable final Set<String> rscDfnsMissingTieBreaker,
         @Nullable final ResourceList rl,
         @Nullable final List<StorPoolApi> storagePoolList,
         @Nullable final ErrorReportResult errorReports,
@@ -436,6 +445,18 @@ public class PrometheusBuilder
                     double count = rl.getResources().stream()
                         .filter(r -> r.getName().equalsIgnoreCase(rscDfn.getResourceName())).count();
                     tf.writeSample(resourceDfnLabels(rscDfn), count);
+                }
+            }
+
+            if (rscDfnsMissingTieBreaker != null)
+            {
+                tf.startGauge("linstor_resource_definition_tiebreaker_missing", TIEBREAKER_MISSING_HELP);
+                for (var rscDfn : rscDfns)
+                {
+                    tf.writeSample(
+                        resourceDfnLabels(rscDfn),
+                        rscDfnsMissingTieBreaker.contains(rscDfn.getResourceName()) ? 1 : 0
+                    );
                 }
             }
 

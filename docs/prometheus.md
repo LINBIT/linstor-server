@@ -9,9 +9,16 @@ LINSTOR controller.
 - `linstor_info`: Versioning information for the LINSTOR controller.
 - `linstor_node_state`: Node type and state for each node in LINSTOR.
 - `linstor_resource_definition_count`: Number of resources currently managed by LINSTOR.
+- `linstor_resource_definition_tiebreaker_missing`: `1` if the auto-tiebreaker wants a tiebreaker for the resource
+  definition but there is none, for example as no node is left for it, `0` otherwise. A tiebreaker is wanted for an
+  even number (2 or more) of diskful DRBD replicas without an eligible, non-client diskless resource, that is one the
+  placement rules of the resource group would also allow as tiebreaker, unless the quorum was turned off by the user.
+  Always `0` if the auto-tiebreaker is disabled, also if LINSTOR disabled it as the tiebreaker was deleted by hand.
 - `linstor_resource_state`: State of each resource managed by LINSTOR.
 - `linstor_resource_open`: Whether a DRBD device of each resource is open, also if it is only opened read-only on a
   Secondary (`-1` unknown, `0` not open, `1` open). Resources that are open cannot be taken down.
+- `linstor_resource_flag`: The resource flags `INACTIVE`, `EVICTED`, `DRBD_DISKLESS` and `TIE_BREAKER` as `0`/`1`
+  per resource. A tiebreaker is also reported as `DRBD_DISKLESS`, an evicted resource also as `INACTIVE`.
 - `linstor_volume_state`: State of each volume managed by LINSTOR.
 - `linstor_volume_allocated_size_bytes`: Total storage in bytes currently allocated for given volume.
 - `linstor_storage_pool_capacity_free_bytes`: Total free storage in bytes available in given LINSTOR storage-pool.

@@ -5,6 +5,7 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlErrorListApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlStorPoolListApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlVlmListApiCallHandler;
+import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.ResourceList;
 import com.linbit.linstor.core.apis.NodeApi;
 import com.linbit.linstor.core.apis.ResourceDefinitionApi;
@@ -28,6 +29,7 @@ import jakarta.ws.rs.core.Response;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -43,6 +45,7 @@ public class Metrics
     private final CtrlVlmListApiCallHandler ctrlVlmListApiCallHandler;
     private final CtrlStorPoolListApiCallHandler ctrlStorPoolListApiCallHandler;
     private final CtrlErrorListApiCallHandler ctrlErrorListApiCallHandler;
+    private final CtrlRscAutoHelper ctrlRscAutoHelper;
     private final PrometheusBuilder prometheusBuilder;
 
     private static final int BLOCK_TIMEOUT = 10;
@@ -56,6 +59,7 @@ public class Metrics
         CtrlVlmListApiCallHandler ctrlVlmListApiCallHandlerRef,
         CtrlStorPoolListApiCallHandler ctrlStorPoolListApiCallHandlerRef,
         CtrlErrorListApiCallHandler ctrlErrorListApiCallHandlerRef,
+        CtrlRscAutoHelper ctrlRscAutoHelperRef,
         PrometheusBuilder prometheusBuilderRef)
     {
         errorReporter = errorReporterRef;
@@ -64,6 +68,7 @@ public class Metrics
         ctrlVlmListApiCallHandler = ctrlVlmListApiCallHandlerRef;
         ctrlStorPoolListApiCallHandler = ctrlStorPoolListApiCallHandlerRef;
         ctrlErrorListApiCallHandler = ctrlErrorListApiCallHandlerRef;
+        ctrlRscAutoHelper = ctrlRscAutoHelperRef;
         prometheusBuilder = prometheusBuilderRef;
     }
 
@@ -135,9 +140,11 @@ public class Metrics
                 final List<NodeApi> nodeApiList = ctrlApiCallHandler.listNodes(
                     Collections.emptyList(), Collections.emptyList());
                 final List<ResourceDefinitionApi> rscDfns = ctrlApiCallHandler.listResourceDefinitions();
+                final Set<String> rscDfnsMissingTieBreaker = ctrlRscAutoHelper.listRscDfnsMissingTieBreaker();
                 final String promText = prometheusBuilder.build(
                     nodeApiList,
                     rscDfns,
+                    rscDfnsMissingTieBreaker,
                     rl,
                     storagePoolList,
                     errorReports,

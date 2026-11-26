@@ -14,6 +14,7 @@ import com.linbit.linstor.core.apicallhandler.response.ResponseContext;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.repository.ResourceDefinitionRepositoryImpl;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.locks.LockGuard;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
@@ -27,6 +28,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 import reactor.core.publisher.Flux;
 
@@ -57,6 +59,7 @@ public class CtrlRscAutoHelper
     // Do NOT convert to EnumMap. Although it is tempting, we want to make sure to manually manage a certain
     // order of autoHelpers (i.e. tiebreaker + quorum last).
     private final List<AutoHelper> autohelperList;
+    private final CtrlRscAutoTieBreakerHelper autoTieBreakerHelper;
     private final ScopeRunner scopeRunner;
     private final LockGuardFactory lockGuardFactory;
     private final ResourceDefinitionRepositoryImpl rscDfnRepo;
@@ -82,6 +85,7 @@ public class CtrlRscAutoHelper
     )
     {
         ctrlTxHelper = ctrlTxHelperRef;
+        autoTieBreakerHelper = autoTieBreakerRef;
         autohelperList = Arrays
             .asList(
                 autoDrbdProxyHelperRef,
@@ -133,6 +137,34 @@ public class CtrlRscAutoHelper
         }
         ctrlTxHelper.commit();
         return Flux.merge(fluxList);
+    }
+
+    /**
+     * Returns the names of all resource definitions the auto-tiebreaker wants a tiebreaker for, but that have none.
+     * Resource definitions with a disabled auto-tiebreaker are never listed.
+     */
+    public Set<String> listRscDfnsMissingTieBreaker()
+    {
+        Set<String> rscDfnNames = new TreeSet<>();
+        try (
+            LockGuard ignored = lockGuardFactory.build(
+                LockType.READ,
+                LockObj.CTRL_CONFIG,
+                LockObj.NODES_MAP,
+                LockObj.RSC_DFN_MAP,
+                LockObj.STOR_POOL_DFN_MAP
+            )
+        )
+        {
+            for (ResourceDefinition rscDfn : rscDfnRepo.getMapForView().values())
+            {
+                if (autoTieBreakerHelper.isTieBreakerMissing(rscDfn))
+                {
+                    rscDfnNames.add(rscDfn.getName().displayValue);
+                }
+            }
+        }
+        return rscDfnNames;
     }
 
     public Flux<ApiCallRc> manageInOwnTransaction(AutoHelperContext autoCtx)

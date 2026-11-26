@@ -6,8 +6,10 @@ import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.StorPoolName;
 import com.linbit.linstor.core.objects.Node;
+import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.layer.storage.BlockSizeConsts;
+import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.security.GenericDbBase;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 
@@ -22,6 +24,7 @@ import java.util.Set;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 public class SelectionManagerTest extends GenericDbBase
 {
@@ -316,5 +319,44 @@ public class SelectionManagerTest extends GenericDbBase
         );
         Set<Autoplacer.StorPoolWithScore> actual = selectionManager.findSelection();
         Assert.assertEquals(0, actual.size());
+    }
+
+    @Test
+    public void notSelectingIsOnlyLoggedIfEnabled() throws Exception
+    {
+        ErrorReporter mockedErrorReporter = Mockito.mock(ErrorReporter.class);
+        Node deployedNode = nodes.get("node-a1-1");
+
+        SelectionManager selectionManager = new SelectionManager(
+            mockedErrorReporter,
+            new AutoSelectFilterBuilder().setAdditionalPlaceCount(1).build(),
+            Collections.singletonList(deployedNode),
+            0,
+            0,
+            Collections.emptyList(),
+            Collections.emptyMap(),
+            storPoolWithScores,
+            false,
+            true,
+            BlockSizeConsts.DFLT_PHY_IO_SIZE
+        );
+        // a storage pool of a node that already has the resource is never allowed
+        StorPool notAllowedStorPool = deployedNode.getStorPool(new StorPoolName("pool1"));
+
+        Assert.assertFalse(selectionManager.isAllowed(notAllowedStorPool));
+        Assert.assertEquals(1, countLogTrace(mockedErrorReporter));
+
+        selectionManager.setLogNotSelecting(false);
+        Assert.assertFalse(selectionManager.isAllowed(notAllowedStorPool));
+        Assert.assertEquals("nothing must be logged once it is turned off", 1, countLogTrace(mockedErrorReporter));
+    }
+
+    private static long countLogTrace(ErrorReporter mockedErrorReporter)
+    {
+        return Mockito.mockingDetails(mockedErrorReporter)
+            .getInvocations()
+            .stream()
+            .filter(invocation -> invocation.getMethod().getName().equals("logTrace"))
+            .count();
     }
 }

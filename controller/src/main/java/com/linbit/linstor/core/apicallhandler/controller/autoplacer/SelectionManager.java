@@ -63,6 +63,8 @@ public class SelectionManager
 
     private @Nullable final Long minIoSize;
 
+    private boolean logNotSelecting = true;
+
     public SelectionManager(
         ErrorReporter errorReporterRef,
         AutoSelectFilterApi selectFilterRef,
@@ -474,15 +476,27 @@ public class SelectionManager
         return isValid;
     }
 
+    /**
+     * Whether to log why a storage pool is not allowed, which is the default. To be turned off by callers that ask
+     * {@link #isAllowed(StorPool)} over and over for an unchanged state, like a metrics scrape.
+     */
+    public void setLogNotSelecting(boolean logNotSelectingRef)
+    {
+        logNotSelecting = logNotSelectingRef;
+    }
+
     private void logNotSelecting(StorPool sp, String reason)
     {
-        errorReporter.logTrace(
-            "Autoplacer.Selector: cannot add StorPool '%s' on Node '%s' to " +
-                "canditate-selection as %s",
-            sp.getName().displayValue,
-            sp.getNode().getName().displayValue,
-            reason
-        );
+        if (logNotSelecting)
+        {
+            errorReporter.logTrace(
+                "Autoplacer.Selector: cannot add StorPool '%s' on Node '%s' to " +
+                    "canditate-selection as %s",
+                sp.getName().displayValue,
+                sp.getNode().getName().displayValue,
+                reason
+            );
+        }
     }
 
     public boolean isAllowed(StorPool sp)

@@ -10,6 +10,7 @@ import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
+import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
 import com.linbit.linstor.core.apis.ResourceApi;
 import com.linbit.linstor.core.apis.ResourceWithPayloadApi;
 import com.linbit.linstor.core.identifier.NodeName;
@@ -104,6 +105,7 @@ public class RscAutoTieBreakerApiTest extends ApiTestBase
 
     @Inject private CtrlRscCrtApiCallHandler rscCrtApiCallHandler;
     @Inject private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
+    @Inject private CtrlRscAutoHelper ctrlRscAutoHelper;
 
     @Bind @Mock
     protected FreeCapacityFetcher freeCapacityFetcher;
@@ -220,6 +222,123 @@ public class RscAutoTieBreakerApiTest extends ApiTestBase
             tieBreaker.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS)
         );
         assertEquals("expected exactly 2 diskful resources", 2, countDiskful());
+    }
+
+    @Test
+    public void missingTieBreakerIsListedWithoutNodeForIt() throws Exception
+    {
+        // 2 diskful and no third node: the auto-tiebreaker wants a tiebreaker, but has no node to create it on.
+        createStlt("nodeA").build();
+        createStlt("nodeB").build();
+
+        createRscDfn();
+
+        preSeedResource("nodeA");
+        assertEquals(
+            "a single replica needs no tiebreaker",
+            Collections.emptySet(),
+            ctrlRscAutoHelper.listRscDfnsMissingTieBreaker()
+        );
+
+        ApiCallRc rc = manualCreateDiskful("nodeB");
+
+        assertTrue(
+            "a WARN_NOT_ENOUGH_NODES_FOR_TIE_BREAKER response must be present, got:" + dump(rc),
+            containsRc(rc, ApiConsts.WARN_NOT_ENOUGH_NODES_FOR_TIE_BREAKER)
+        );
+        assertNull("no tiebreaker can be created without a third node", findTieBreaker());
+        assertEquals(Collections.singleton(TEST_RSC_NAME), ctrlRscAutoHelper.listRscDfnsMissingTieBreaker());
+    }
+
+    @Test
+    public void missingTieBreakerIsListedWithIneligibleDiskless() throws Exception
+    {
+        // 2 diskful on nodeA + nodeB (role=data) and a diskless on nodeC (role=different). With --replicas-on-same
+        // role, nodeC could not have the tiebreaker, so its diskless resource does not make one unnecessary.
+        createStlt("nodeA").withProp(ROLE_KEY, "data").build();
+        createStlt("nodeB").withProp(ROLE_KEY, "data").build();
+        createStlt("nodeC").withProp(ROLE_KEY, "different").build();
+
+        createRscDfn();
+        setReplicasOnSame(ROLE_KEY);
+
+        preSeedResource("nodeA");
+        preSeedResource("nodeB");
+        preSeedResource("nodeC", TEST_RSC_NAME, DFLT_DISKLESS_STOR_POOL_NAME.displayValue);
+
+        assertEquals(Collections.singleton(TEST_RSC_NAME), ctrlRscAutoHelper.listRscDfnsMissingTieBreaker());
+    }
+
+    @Test
+    public void missingTieBreakerIsNotListedWithAutoTieBreakerDisabled() throws Exception
+    {
+        // 2 diskful and a free third node, but the auto-tiebreaker is disabled: LINSTOR does not want a tiebreaker,
+        // so there is none to report as missing.
+        createStlt("nodeA").build();
+        createStlt("nodeB").build();
+        createStlt("nodeC").build();
+
+        createRscDfn();
+        setRscDfnProp(
+            TEST_RSC_NAME, ApiConsts.KEY_DRBD_AUTO_ADD_QUORUM_TIEBREAKER, ApiConsts.VAL_FALSE,
+            ApiConsts.NAMESPC_DRBD_OPTIONS
+        );
+
+        preSeedResource("nodeA");
+        manualCreateDiskful("nodeB");
+
+        assertNull("no tiebreaker must be created with the auto-tiebreaker disabled", findTieBreaker());
+        assertEquals(Collections.emptySet(), ctrlRscAutoHelper.listRscDfnsMissingTieBreaker());
+
+        // enabled again, but nothing made the auto-tiebreaker run yet
+        setRscDfnProp(
+            TEST_RSC_NAME, ApiConsts.KEY_DRBD_AUTO_ADD_QUORUM_TIEBREAKER, ApiConsts.VAL_TRUE,
+            ApiConsts.NAMESPC_DRBD_OPTIONS
+        );
+        assertEquals(Collections.singleton(TEST_RSC_NAME), ctrlRscAutoHelper.listRscDfnsMissingTieBreaker());
+    }
+
+    @Test
+    public void missingTieBreakerIsNotListedWithQuorumVoter() throws Exception
+    {
+        createStlt("nodeA").build();
+        createStlt("nodeB").build();
+        createStlt("nodeC").build();
+
+        // 2 diskful + the tiebreaker the auto-helper created
+        createRscDfn();
+        preSeedResource("nodeA");
+        manualCreateDiskful("nodeB");
+        assertNotNull("a tiebreaker resource must have been created", findTieBreaker());
+
+        // 2 diskful + a regular diskless resource, which votes for the quorum as well
+        createRscDfn("WithDiskless");
+        preSeedResource("nodeA", "WithDiskless", DFLT_STOR_POOL_NAME);
+        preSeedResource("nodeB", "WithDiskless", DFLT_STOR_POOL_NAME);
+        preSeedResource("nodeC", "WithDiskless", DFLT_DISKLESS_STOR_POOL_NAME.displayValue);
+
+        // 3 diskful
+        createRscDfn("ThreeReplicas");
+        preSeedResource("nodeA", "ThreeReplicas", DFLT_STOR_POOL_NAME);
+        preSeedResource("nodeB", "ThreeReplicas", DFLT_STOR_POOL_NAME);
+        preSeedResource("nodeC", "ThreeReplicas", DFLT_STOR_POOL_NAME);
+
+        // 2 diskful, but the user turned the quorum off, so there is nothing a tiebreaker could help with
+        createRscDfn("QuorumOff");
+        preSeedResource("nodeA", "QuorumOff", DFLT_STOR_POOL_NAME);
+        preSeedResource("nodeB", "QuorumOff", DFLT_STOR_POOL_NAME);
+        setRscDfnProp("QuorumOff", InternalApiConsts.KEY_DRBD_QUORUM, "off", ApiConsts.NAMESPC_DRBD_RESOURCE_OPTIONS);
+        setRscDfnProp(
+            "QuorumOff", ApiConsts.KEY_QUORUM_SET_BY, InternalApiConsts.SET_BY_VALUE_USER,
+            ApiConsts.NAMESPC_INTERNAL_DRBD
+        );
+
+        // 2 diskful and nothing else, as the only one that is missing a tiebreaker
+        createRscDfn("TwoReplicas");
+        preSeedResource("nodeA", "TwoReplicas", DFLT_STOR_POOL_NAME);
+        preSeedResource("nodeB", "TwoReplicas", DFLT_STOR_POOL_NAME);
+
+        assertEquals(Collections.singleton("TwoReplicas"), ctrlRscAutoHelper.listRscDfnsMissingTieBreaker());
     }
 
     // -------------------------------------------------------------------------------------------------------------
@@ -385,6 +504,13 @@ public class RscAutoTieBreakerApiTest extends ApiTestBase
             ApiConsts.NAMESPC_CLUSTER
         );
 
+        commitAndCleanUp(true);
+    }
+
+    private void setRscDfnProp(String rscNameStr, String key, String value, String namespace) throws Exception
+    {
+        enterScope();
+        rscDfnMap.get(new ResourceName(rscNameStr)).getProps().setProp(key, value, namespace);
         commitAndCleanUp(true);
     }
 
