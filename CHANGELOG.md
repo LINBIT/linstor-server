@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The resource file in the ErrorReport of a failed `drbdadm adjust` no longer shows the DRBD shared secret
 - A failed request that had set new properties no longer leaves an empty node connection behind until restart
+- REST: a clone request with an invalid JSON body is now answered with an error instead of not at all
 - Log ids now stay the same for a whole request, also after satellite answers, instead of being reused by later
   REST requests; satellites log incoming controller requests with the controller's log id
 - Node and resource connections reject changes that would leave a connection path with only one of its two nodes

@@ -1,6 +1,5 @@
 package com.linbit.linstor.api.rest.v1;
 
-import com.linbit.ImplementationError;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCallRc;
 import com.linbit.linstor.api.ApiCallRcImpl;
@@ -334,7 +333,7 @@ public class ResourceDefinitions
                     }
                     catch (JsonProcessingException exc)
                     {
-                        exc.printStackTrace();
+                        errorReporter.reportError(exc);
                         return Response.serverError().build();
                     }
                     return builder.build();
@@ -349,7 +348,7 @@ public class ResourceDefinitions
         @Suspended final AsyncResponse asyncResponse,
         @PathParam("rscDfnName") String srcName,
         String jsonData
-    ) throws IOException
+    )
     {
         try
         {
@@ -377,9 +376,9 @@ public class ResourceDefinitions
                 mapToCloneStarted(srcName, requestData.name, flux)
             );
         }
-        catch (Exception | ImplementationError exc)
+        catch (IOException ioExc)
         {
-            errorReporter.reportError(exc);
+            ApiCallRcRestUtils.handleJsonParseException(ioExc, asyncResponse);
         }
     }
 
