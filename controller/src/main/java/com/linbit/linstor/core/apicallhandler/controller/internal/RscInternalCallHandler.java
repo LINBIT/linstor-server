@@ -340,8 +340,6 @@ public class RscInternalCallHandler
             if (rscFlags.isSet(Resource.Flags.RESTORE_FROM_SNAPSHOT))
             {
                 rscFlags.disableFlags(Resource.Flags.RESTORE_FROM_SNAPSHOT);
-                rsc.getResourceDefinition().getProps()
-                    .removeProp(InternalApiConsts.KEY_BACKUP_NODE_IDS_TO_RESET, ApiConsts.NAMESPC_BACKUP_SHIPPING);
                 updateSatellite = true;
             }
 

@@ -1173,7 +1173,21 @@ public class CtrlBackupRestoreApiCallHandler
             );
         }
 
+        removeDeadProps(snapDfn);
+
         return snapDfn;
+    }
+
+    /**
+     * @see InternalApiConsts#DEAD_BACKUP_SHIPPING_RSC_DFN_KEYS
+     */
+    private void removeDeadProps(SnapshotDefinition snapDfnRef) throws InvalidKeyException, DatabaseException
+    {
+        for (String deadProp : InternalApiConsts.DEAD_BACKUP_SHIPPING_RSC_DFN_KEYS)
+        {
+            snapDfnRef.getRscDfnPropsForChange().removeProp(deadProp);
+            snapDfnRef.getSnapDfnProps().removeProp(deadProp);
+        }
     }
 
     private List<DeviceLayerKind> restoreLayerStack(BackupMetaDataPojo metadataRef)

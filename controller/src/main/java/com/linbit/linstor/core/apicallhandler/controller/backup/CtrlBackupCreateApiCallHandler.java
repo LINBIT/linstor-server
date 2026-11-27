@@ -31,7 +31,6 @@ import com.linbit.linstor.core.identifier.RemoteName;
 import com.linbit.linstor.core.identifier.SnapshotName;
 import com.linbit.linstor.core.objects.AbsResource;
 import com.linbit.linstor.core.objects.Node;
-import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
@@ -49,9 +48,6 @@ import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.InvalidValueException;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.propscon.ReadOnlyProps;
-import com.linbit.linstor.storage.data.RscLayerSuffixes;
-import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
-import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscDfnData;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.ExtTools;
 import com.linbit.linstor.storage.kinds.ExtToolsInfo;
@@ -60,7 +56,6 @@ import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
-import com.linbit.utils.StringUtils;
 import com.linbit.utils.TimeUtils;
 
 import jakarta.inject.Inject;
@@ -300,26 +295,7 @@ public class CtrlBackupCreateApiCallHandler
                 copySnapsForEvac
             );
 
-            List<Integer> nodeIds = new ArrayList<>();
-            DrbdRscDfnData<Resource> rscDfnData = rscDfn.getLayerData(
-                DeviceLayerKind.DRBD,
-                RscLayerSuffixes.SUFFIX_DATA
-            );
-            if (rscDfnData != null)
-            {
-                for (DrbdRscData<Resource> rscData : rscDfnData.getDrbdRscDataList())
-                {
-                    if (!rscData.isDiskless())
-                    {
-                        /*
-                         * diskless nodes do reserve a node-id for themselves, but the peer-slot is not used in the
-                         * metadata of diskfull peers
-                         */
-                        nodeIds.add(rscData.getNodeId().value);
-                    }
-                }
-            }
-            setStartBackupProps(snapDfn, remoteName, nodeIds);
+            setStartBackupProps(snapDfn, remoteName);
 
             if (remote instanceof S3Remote)
             {
@@ -862,16 +838,9 @@ public class CtrlBackupCreateApiCallHandler
 
     private void setStartBackupProps(
         SnapshotDefinition snapDfn,
-        String remoteName,
-        List<Integer> nodeIds
+        String remoteName
     ) throws InvalidKeyException, DatabaseException, InvalidValueException
     {
-        snapDfn.getSnapDfnProps()
-            .setProp(
-                InternalApiConsts.KEY_BACKUP_NODE_IDS_TO_RESET,
-                StringUtils.join(nodeIds, InternalApiConsts.KEY_BACKUP_NODE_ID_SEPERATOR),
-                ApiConsts.NAMESPC_BACKUP_SHIPPING
-            );
         snapDfn.getSnapDfnProps()
             .setProp(
                 InternalApiConsts.KEY_BACKUP_TARGET_REMOTE,

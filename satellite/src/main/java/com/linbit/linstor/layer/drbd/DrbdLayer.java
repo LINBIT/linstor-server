@@ -88,7 +88,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -906,20 +905,6 @@ public class DrbdLayer implements DeviceLayer
                     .isSet(Resource.Flags.RESTORE_FROM_SNAPSHOT) &&
                     !DrbdLayerUtils.isForceInitialSyncSet(drbdRscData))
                 {
-                    /*
-                     * If forceInitialSync is set, we already created new metadata, so no resetting needed.
-                     *
-                     * Basically a similar scenario as "we have the current peer and ALL other peers were removed".
-                     * See delete-case's forget-peer comment
-                     */
-                    String ids = drbdRscData.getAbsResource()
-                        .getResourceDefinition()
-                        .getProps()
-                        .getProp(
-                            InternalApiConsts.KEY_BACKUP_NODE_IDS_TO_RESET,
-                            ApiConsts.NAMESPC_BACKUP_SHIPPING
-                        );
-                    forgetPeersCleanup(drbdRscData, ids);
                     stopCopiedCbt(drbdRscData);
                 }
                 if (drbdRscData.getAbsResource()
@@ -934,8 +919,6 @@ public class DrbdLayer implements DeviceLayer
                      */
                     stopCopiedCbt(drbdRscData);
                 }
-
-                recoverAfterSkipdisk(drbdRscData);
 
                 setDevicePaths(drbdRscData);
                 setReadOnlyForCbtSession(drbdRscData);
@@ -1168,69 +1151,6 @@ public class DrbdLayer implements DeviceLayer
                 "The diskless DRBD resource " + drbdRscData.getSuffixedResourceName() +
                     " of the CBT session did not connect to the snapshot node",
                 exc
-            );
-        }
-    }
-
-    private void recoverAfterSkipdisk(DrbdRscData<Resource> drbdRscData)
-        throws ExtCmdFailedException, DatabaseException, InvalidKeyException
-    {
-        Props rscProps = drbdRscData.getAbsResource().getProps();
-        String ids = rscProps
-            .getProp(
-                InternalApiConsts.KEY_DRBD_NODE_IDS_TO_RESET,
-                ApiConsts.NAMESPC_STLT + "/" + InternalApiConsts.NAMESPC_DRBD
-            );
-        if (ids != null && !ids.isBlank())
-        {
-            forgetPeersCleanup(drbdRscData, ids);
-        }
-
-        rscProps.removeProp(
-            InternalApiConsts.KEY_DRBD_NODE_IDS_TO_RESET,
-            ApiConsts.NAMESPC_STLT + "/" + InternalApiConsts.NAMESPC_DRBD
-        );
-    }
-
-    private void forgetPeersCleanup(DrbdRscData<Resource> drbdRscData, String ids)
-        throws ExtCmdFailedException
-    {
-        List<String> nodeIds = new ArrayList<>();
-        if (ids != null && !ids.isEmpty())
-        {
-            nodeIds.addAll(
-                Arrays.asList(ids.split(InternalApiConsts.KEY_BACKUP_NODE_ID_SEPERATOR))
-            );
-        }
-
-        for (DrbdRscData<Resource> rscData : drbdRscData.getRscDfnLayerObject().getDrbdRscDataList())
-        {
-            nodeIds.remove("" + rscData.getNodeId().value);
-        }
-        for (String strId : nodeIds)
-        {
-            int nodeId = Integer.parseInt(strId);
-            if (drbdRscData.getNodeId().value != nodeId)
-            {
-                try
-                {
-                    drbdUtils.forgetPeer(drbdRscData.getSuffixedResourceName(), nodeId);
-                    drbdRscData.setAdjustRequired(true);
-                }
-                catch (ExtCmdFailedException exc)
-                {
-                    errorReporter.logDebug("ignoring error in forget-peer %d after restoring", nodeId);
-                }
-            }
-        }
-
-        if (drbdRscData.isAdjustRequired())
-        {
-            drbdUtils.adjust(
-                drbdRscData,
-                false,
-                false,
-                false
             );
         }
     }

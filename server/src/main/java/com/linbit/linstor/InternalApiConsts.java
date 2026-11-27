@@ -2,6 +2,10 @@ package com.linbit.linstor;
 
 import com.linbit.linstor.api.ApiConsts;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 public class InternalApiConsts
 {
     public static final String API_AUTH        = "Auth";
@@ -160,7 +164,6 @@ public class InternalApiConsts
     public static final String KEY_BACKUP_LAST_SNAPSHOT = "BackupLastSnapshot";
     public static final String KEY_BACKUP_LAST_STARTED_OR_QUEUED = "BackupLastStartedOrQueued";
     public static final String KEY_BACKUP_TO_RESTORE = "BackupToRestore";
-    public static final String KEY_BACKUP_NODE_IDS_TO_RESET = "BackupNodeIdsToReset";
     public static final String KEY_BACKUP_NODE_ID_SEPERATOR = ",";
     public static final String API_BACKUP_REST_START_RECEIVING = "BackupRestStartReceiving";
     public static final String API_BACKUP_REST_RECEIVING_DONE = "BackupRestReceivingDone";
@@ -215,6 +218,17 @@ public class InternalApiConsts
     public static final String KEY_SHIPPING_NODE = "ShippingNode";
 
     /*
+     * Backup shipping - dead keys
+     */
+    /** We no longer need these properties, (hopefully) we also have created database migrations to drop these
+     * properties entirely but chances are that there are still backups uploaded to S3 that still have some of these
+     * properties. The only place where this array should be used is for deleting the properties after a backup was
+     * downloaded. */
+    public static final List<String> DEAD_BACKUP_SHIPPING_RSC_DFN_KEYS = Collections.unmodifiableList(Arrays.asList(
+        "BackupShipping/BackupNodeIdsToReset"
+    ));
+
+    /*
      * Cluster
      */
     public static final String KEY_CLUSTER_LOCAL_ID = "LocalID";
@@ -259,7 +273,6 @@ public class InternalApiConsts
     public static final String DRBD_VERIFY_ALGO = "verify-alg";
     public static final String DRBD_AUTO_VERIFY_ALGO = "auto-verify-alg";
     public static final String KEY_DRBD_AUTO_VERIFY_ALGO_ALLOWED_LIST = "auto-verify-algo-allowed-list";
-    public static final String KEY_DRBD_NODE_IDS_TO_RESET = "NodeIdsToReset";
     public static final String KEY_DRBD_QUORUM = "quorum";
     public static final String KEY_DRBD_NEEDS_INVALIDATE = "NeedsInvalidate";
     public static final String KEY_DRBD_BLOCK_SIZE = "block-size";

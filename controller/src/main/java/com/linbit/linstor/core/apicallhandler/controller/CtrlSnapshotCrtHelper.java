@@ -4,7 +4,6 @@ import com.linbit.ImplementationError;
 import com.linbit.ValueOutOfRangeException;
 import com.linbit.drbd.md.MdException;
 import com.linbit.drbd.md.MetaData;
-import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.LinStorDataAlreadyExistsException;
 import com.linbit.linstor.LinstorParsingUtils;
 import com.linbit.linstor.annotation.Nullable;
@@ -49,7 +48,6 @@ import com.linbit.linstor.propscon.ReadOnlyProps;
 import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.data.RscLayerSuffixes;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
-import com.linbit.linstor.storage.data.adapter.drbd.DrbdVlmData;
 import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
@@ -58,7 +56,6 @@ import com.linbit.linstor.storage.kinds.ExtTools;
 import com.linbit.linstor.storage.kinds.ExtToolsInfo;
 import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
-import com.linbit.utils.StringUtils;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -252,8 +249,7 @@ public class CtrlSnapshotCrtHelper
                     }
                     else
                     {
-                        Snapshot snap = createSnapshotOnNode(snapshotDfn, snapshotVolumeDefinitions, rsc);
-                        setNodeIds(rsc, snap);
+                        createSnapshotOnNode(snapshotDfn, snapshotVolumeDefinitions, rsc);
                         resourceFound = true;
                     }
                 }
@@ -280,8 +276,7 @@ public class CtrlSnapshotCrtHelper
                 }
                 else
                 {
-                    Snapshot snap = createSnapshotOnNode(snapshotDfn, snapshotVolumeDefinitions, rsc);
-                    setNodeIds(rsc, snap);
+                    createSnapshotOnNode(snapshotDfn, snapshotVolumeDefinitions, rsc);
                     resourceFound = true;
                 }
             }
@@ -353,63 +348,6 @@ public class CtrlSnapshotCrtHelper
                     "' because that node is currently evacuating."
             )
         );
-    }
-
-    private void setNodeIds(Resource rsc, Snapshot snap)
-    {
-        List<Integer> nodeIds = new ArrayList<>();
-        try
-        {
-            Set<AbsRscLayerObject<Resource>> drbdLayers = LayerRscUtils
-                .getRscDataByLayer(rsc.getLayerData(), DeviceLayerKind.DRBD);
-
-            if (drbdLayers.size() > 1)
-            {
-                throw new ImplementationError("Only one instance of DRBD-layer supported");
-            }
-
-            for (AbsRscLayerObject<Resource> layer : drbdLayers)
-            {
-                DrbdRscData<Resource> drbdLayer = (DrbdRscData<Resource>) layer;
-                boolean intMeta = false;
-                for (DrbdVlmData<Resource> drbdVlm : drbdLayer.getVlmLayerObjects().values())
-                {
-                    if (!drbdVlm.isUsingExternalMetaData())
-                    {
-                        intMeta = true;
-                    }
-                }
-                if (intMeta)
-                {
-                    for (DrbdRscData<Resource> rscData : drbdLayer.getRscDfnLayerObject().getDrbdRscDataList())
-                    {
-                        if (!rscData.isDiskless())
-                        {
-                            /*
-                             * diskless nodes do reserve a node-id for themselves, but the peer-slot is not used in the
-                             * metadata of diskfull peers
-                             */
-                            nodeIds.add(rscData.getNodeId().value);
-                        }
-                    }
-                }
-            }
-            snap.getSnapshotDefinition()
-                .getSnapDfnProps()
-                .setProp(
-                    InternalApiConsts.KEY_BACKUP_NODE_IDS_TO_RESET,
-                    StringUtils.join(nodeIds, InternalApiConsts.KEY_BACKUP_NODE_ID_SEPERATOR),
-                    ApiConsts.NAMESPC_BACKUP_SHIPPING
-            );
-        }
-        catch (DatabaseException dbExc)
-        {
-            throw new ApiDatabaseException(dbExc);
-        }
-        catch (InvalidValueException exc)
-        {
-            throw new ImplementationError(exc);
-        }
     }
 
     private Snapshot createSnapshotOnNode(
