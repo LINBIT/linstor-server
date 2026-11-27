@@ -1,6 +1,7 @@
 package com.linbit.linstor.core.apicallhandler.controller.backup;
 
 import com.linbit.ImplementationError;
+import com.linbit.InvalidIpAddressException;
 import com.linbit.InvalidNameException;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.PriorityProps;
@@ -45,6 +46,7 @@ import com.linbit.linstor.core.objects.remotes.StltRemote;
 import com.linbit.linstor.core.objects.remotes.StltRemoteControllerFactory;
 import com.linbit.linstor.core.repository.RemoteRepository;
 import com.linbit.linstor.core.repository.SystemConfRepository;
+import com.linbit.linstor.core.types.LsIpAddress;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.layer.AbsLayerHelperUtils;
 import com.linbit.linstor.logging.ErrorReporter;
@@ -557,8 +559,13 @@ public class CtrlBackupL2LSrcApiCallHandler
         Flux<ApiCallRc> flux;
         try
         {
+            @Nullable Snapshot srcSnapshot = data.getSrcSnapshot();
+            if (srcSnapshot == null)
+            {
+                throw new ImplementationError("Source snapshot unexpectedly null");
+            }
             BackupMetaDataPojo metaDataPojo = BackupShippingUtils.getBackupMetaDataPojo(
-                data.getSrcSnapshot(),
+                srcSnapshot,
                 systemConfRepository.getStltConfForView(),
                 ctrlSecObjs.getEncKey(),
                 ctrlSecObjs.getCryptHash(),
@@ -568,14 +575,14 @@ public class CtrlBackupL2LSrcApiCallHandler
                 data.getLinstorRemote().getName().displayValue
             );
 
-            NodeName srcSendingNodeName = data.getSrcSnapshot().getNodeName();
+            NodeName srcSendingNodeName = srcSnapshot.getNodeName();
             backupInfoMgr.abortCreateAddL2LEntry(
                 srcSendingNodeName,
-                data.getSrcSnapshot().getSnapshotDefinition().getSnapDfnKey(),
+                srcSnapshot.getSnapshotDefinition().getSnapDfnKey(),
                 data.getStltRemote().getLinstorRemoteName()
             );
 
-            ExtToolsManager extToolsMgr = data.getSrcSnapshot().getNode().getPeer().getExtToolsManager();
+            ExtToolsManager extToolsMgr = srcSnapshot.getNode().getPeer().getExtToolsManager();
             ExtToolsInfo zstd = extToolsMgr.getExtToolInfo(ExtTools.ZSTD);
             data.setUseZstd(zstd != null && zstd.isSupported());
 
@@ -585,7 +592,7 @@ public class CtrlBackupL2LSrcApiCallHandler
                 .getSnapDfnProps()
                 .put(
                     InternalApiConsts.KEY_BACKUP_L2L_SRC_SNAP_DFN_UUID,
-                    data.getSrcSnapshot().getSnapshotDefinition().getUuid().toString()
+                    srcSnapshot.getSnapshotDefinition().getUuid().toString()
             );
             data.setMetaDataPojo(metaDataPojo);
             // tell target cluster "Hey! Listen!"
@@ -775,9 +782,11 @@ public class CtrlBackupL2LSrcApiCallHandler
             if (responseRef.canReceive)
             {
                 StltRemote stltRemote = data.getStltRemote();
-                stltRemote.setIp(responseRef.dstStltIp);
+                LsIpAddress dstIpAddr = new LsIpAddress(responseRef.dstStltIp);
+                stltRemote.setIp(dstIpAddr.getAddress());
                 stltRemote.setAllPorts(responseRef.dstStltPorts);
                 stltRemote.useZstd(responseRef.useZstd && data.isUseZstd());
+                stltRemote.setUseIPv6(dstIpAddr.isIPv6());
                 ctrlTransactionHelper.commit();
                 flux = ctrlSatelliteUpdateCaller.updateSatellites(stltRemote);
                 String propsNamespc = BackupShippingUtils.BACKUP_SOURCE_PROPS_NAMESPC + "/" + data.getLinstorRemote()
@@ -867,7 +876,7 @@ public class CtrlBackupL2LSrcApiCallHandler
         {
             throw new ApiDatabaseException(exc);
         }
-        catch (InvalidKeyException | InvalidValueException exc)
+        catch (InvalidKeyException | InvalidValueException | InvalidIpAddressException exc)
         {
             throw new ImplementationError(exc);
         }

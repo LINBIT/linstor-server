@@ -60,6 +60,7 @@ public class StltRemoteControllerFactory
             ipRef,
             portsRef,
             null,
+            false,
             linstorRemoteNameRef,
             nodeRef,
             (StateFlagsPersistence<StltRemote>) stateFlagsDriver,

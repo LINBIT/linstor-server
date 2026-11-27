@@ -70,7 +70,8 @@ public class BackupShippingL2LService extends AbsBackupShippingService
 
         StringBuilder cmdBuilder = new StringBuilder()
             .append("set -o pipefail; ")
-            .append("socat -dd TCP-LISTEN:")
+            .append("socat -dd ")
+            .append(stltRemote.getUseIPv6() ? "TCP6-LISTEN:" : "TCP-LISTEN:")
             .append(ports.get(snapVlmDataRef.getVlmNr() + snapVlmDataRef.getRscLayerObject().getResourceNameSuffix()))
             .append(" STDOUT | ");
         if (useZstd)
@@ -100,9 +101,16 @@ public class BackupShippingL2LService extends AbsBackupShippingService
             cmdBuilder.append("zstd | ");
         }
         // "pv -s 100m -bnr -i 0.1 | " +
-        cmdBuilder.append("socat STDIN TCP:")
-            .append(stltRemote.getIp())
-            .append(":")
+        cmdBuilder.append("socat STDIN TCP:");
+        if (stltRemote.getUseIPv6())
+        {
+            cmdBuilder.append("[").append(stltRemote.getIp()).append("]");
+        }
+        else
+        {
+            cmdBuilder.append(stltRemote.getIp());
+        }
+        cmdBuilder.append(":")
             .append(ports.get(snapVlmDataRef.getVlmNr() + snapVlmDataRef.getRscLayerObject().getResourceNameSuffix()));
 
         return cmdBuilder.toString();

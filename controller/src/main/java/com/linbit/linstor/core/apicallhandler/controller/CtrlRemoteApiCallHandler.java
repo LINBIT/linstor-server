@@ -1,6 +1,7 @@
 package com.linbit.linstor.core.apicallhandler.controller;
 
 import com.linbit.ImplementationError;
+import com.linbit.InvalidIpAddressException;
 import com.linbit.linstor.LinStorDataAlreadyExistsException;
 import com.linbit.linstor.LinStorException;
 import com.linbit.linstor.LinstorParsingUtils;
@@ -35,6 +36,7 @@ import com.linbit.linstor.core.objects.remotes.S3Remote;
 import com.linbit.linstor.core.objects.remotes.S3RemoteControllerFactory;
 import com.linbit.linstor.core.repository.NodeRepository;
 import com.linbit.linstor.core.repository.RemoteRepository;
+import com.linbit.linstor.core.types.LsIpAddress;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.tasks.ScheduleBackupService;
@@ -47,6 +49,8 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -67,7 +71,6 @@ import reactor.core.publisher.Flux;
 @Singleton
 public class CtrlRemoteApiCallHandler
 {
-    private static final Pattern LINSTOR_URL_PATTERN = Pattern.compile("(https?://)?([^:]+)(:[0-9]+)?");
     private static final Pattern PATTERN_AWS_REGION_FROM_AZ = Pattern.compile("([^-]+-[^-]+-.)");
 
     private final CtrlTransactionHelper ctrlTransactionHelper;
@@ -512,43 +515,69 @@ public class CtrlRemoteApiCallHandler
     public static URL createUrlWithDefaults(String urlRef)
     {
         URL url;
-
-        Matcher matcher = LINSTOR_URL_PATTERN.matcher(urlRef);
-        if (!matcher.find())
+        String urlToParse = urlRef.contains("://") ? urlRef : "http://" + urlRef;
+        URI uri;
+        try
+        {
+            uri = new URI(urlToParse);
+        }
+        catch (URISyntaxException exc)
         {
             throw new ApiRcException(
                 ApiCallRcImpl.simpleEntry(
                     ApiConsts.FAIL_UNKNOWN_ERROR,
-                    "Given URL '" + urlRef + "' did not match expected pattern of " + LINSTOR_URL_PATTERN.pattern()
+                    "An exception occurred while parsing the given URL"
+                ),
+                exc
+            );
+        }
+
+        @Nullable String host = uri.getHost();
+        if (host == null)
+        {
+            // could happen with "::1" -> "http://::1"
+            try
+            {
+                @Nullable String authority = uri.getAuthority();
+                if (authority != null)
+                {
+                    LsIpAddress tmpAddr = new LsIpAddress(authority);
+                    if (tmpAddr.isIPv6())
+                    {
+                        host = "[" + authority + "]";
+                    }
+                }
+            }
+            catch (InvalidIpAddressException exc)
+            {
+                // not a valid IPv6 address. leave host on null which will throw exc
+            }
+        }
+        if (host == null)
+        {
+            throw new ApiRcException(
+                ApiCallRcImpl.simpleEntry(
+                    ApiConsts.FAIL_UNKNOWN_ERROR,
+                    "An exception occurred while parsing the given URL: " + urlToParse +
+                        ". Did you forget to put IPv6 into []?"
                 )
             );
         }
 
-        String protocol = matcher.group(1);
-        String domain = matcher.group(2);
-        String port = matcher.group(3);
-
-        int dfltPort = CtrlConfig.DEFAULT_HTTP_REST_PORT;
-        if (protocol == null || protocol.isEmpty())
-        {
-            protocol = "http://";
-        }
-        else
-        if (protocol.equals("https://"))
-        {
-            dfltPort = CtrlConfig.DEFAULT_HTTPS_REST_PORT;
-        }
-
-        if (port == null || port.isEmpty())
-        {
-            port = ":" + Integer.toString(dfltPort);
-        }
-
         try
         {
-            url = new URL(protocol + domain + port);
+            int port = uri.getPort();
+            if (port < 0)
+            { // no port given
+                port = "https".equals(uri.getScheme()) ?
+                    CtrlConfig.DEFAULT_HTTPS_REST_PORT :
+                    CtrlConfig.DEFAULT_HTTP_REST_PORT;
+            }
+            // always rebuild a new URI to make sure we only include the parts we care about
+            // and silently omit things like /path or user@ ...
+            url = new URI(uri.getScheme() + "://" + host + ":" + port).toURL();
         }
-        catch (MalformedURLException exc)
+        catch (MalformedURLException | URISyntaxException exc)
         {
             throw new ApiRcException(
                 ApiCallRcImpl.simpleEntry(

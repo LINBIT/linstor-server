@@ -44,6 +44,11 @@ public class LsIpAddress
         return ipType;
     }
 
+    public boolean isIPv6()
+    {
+        return getAddressType() == AddrType.IPv6;
+    }
+
     @Override
     public String toString()
     {

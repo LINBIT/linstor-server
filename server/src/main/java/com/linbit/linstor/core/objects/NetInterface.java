@@ -176,6 +176,11 @@ public class NetInterface extends AbsCoreObj<NetInterface>
         );
     }
 
+    public boolean isIPv6()
+    {
+        return niAddress.get().isIPv6();
+    }
+
     @Override
     public int compareTo(NetInterface oRef)
     {

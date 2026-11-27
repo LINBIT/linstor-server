@@ -108,8 +108,6 @@ import com.linbit.utils.MathUtils;
 import com.linbit.utils.PairNonNull;
 import com.linbit.utils.StringUtils;
 
-import static com.linbit.linstor.backupshipping.BackupConsts.META_SUFFIX;
-
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Provider;
@@ -136,6 +134,8 @@ import java.util.stream.Collectors;
 import com.amazonaws.services.s3.model.S3ObjectSummary;
 import org.slf4j.event.Level;
 import reactor.core.publisher.Flux;
+
+import static com.linbit.linstor.backupshipping.BackupConsts.META_SUFFIX;
 
 @Singleton
 public class CtrlBackupRestoreApiCallHandler
@@ -1341,14 +1341,19 @@ public class CtrlBackupRestoreApiCallHandler
             SnapshotDefinition snapDfn;
             Map<Integer, SnapshotVolumeDefinition> snapVlmDfns = new TreeMap<>();
             Set<StorPool> storPools;
-            Snapshot snap = null;
+            @Nullable Snapshot snap = null;
 
+            @Nullable StltRemote stltRemote = data.getStltRemote();
+            if (stltRemote == null)
+            {
+                throw new ImplementationError("StltRemote unexpectedly null");
+            }
             snapDfn = getSnapDfnForBackupRestore(
                 data.getMetaData(),
                 data.getSnapName(),
                 rscDfn,
                 responses,
-                backupHelper.getRemote(data.getStltRemote().getLinstorRemoteName().displayValue),
+                backupHelper.getRemote(stltRemote.getLinstorRemoteName().displayValue),
                 data.isDownloadOnly(),
                 data.isForceRestore()
             );
@@ -1485,7 +1490,7 @@ public class CtrlBackupRestoreApiCallHandler
                     snapDfn,
                     snapVlmDfns,
                     data.getStorPoolRenameMap(),
-                    data.getStltRemote(),
+                    stltRemote,
                     responses
                 );
                 Props snapDfnProps = snap.getSnapshotDefinition().getSnapDfnProps();
@@ -1506,7 +1511,7 @@ public class CtrlBackupRestoreApiCallHandler
                     data.getDstRscName(),
                     Collections.singletonList(snap),
                     Collections.emptyMap(),
-                    data.getStltRemote().getLinstorRemoteName()
+                    stltRemote.getLinstorRemoteName()
                     )
                 )
                 {
@@ -1560,14 +1565,17 @@ public class CtrlBackupRestoreApiCallHandler
                     }
                 }
 
-                data.getStltRemote().useZstd(data.isUseZstd());
+                stltRemote.useZstd(data.isUseZstd());
+                stltRemote.setUseIPv6(
+                    CtrlBackupL2LDstApiCallHandler.getNetIf(snap.getNode(), data.getDstNetIfName()).isIPv6()
+                );
 
                 // update stlts
                 ctrlTransactionHelper.commit();
 
                 // calling ...SupressingErrorClasses without classes => do not ignore DelayedApiRcException. we want to
                 // deal with that by our self
-                ret = ctrlSatelliteUpdateCaller.updateSatellites(data.getStltRemote())
+                ret = ctrlSatelliteUpdateCaller.updateSatellites(stltRemote)
                     .thenMany(
                         snapshotCrtHandler.postCreateSnapshotSuppressingErrorClasses(snapDfn, true)
                             .onErrorResume(

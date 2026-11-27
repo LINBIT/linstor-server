@@ -1621,11 +1621,12 @@ public class ProtoCtrlStltSerializerBuilder extends ProtoCommonSerializerBuilder
             {
                 builder.putAllTargetPorts(ports);
             }
-            Boolean useZstd = stltremote.useZstd();
+            @Nullable Boolean useZstd = stltremote.useZstd();
             if (useZstd != null)
             {
                 builder.setUseZstd(useZstd);
             }
+            builder.setUseIpv6(stltremote.getUseIPv6());
             return builder.build();
         }
     }

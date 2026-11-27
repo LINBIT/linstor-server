@@ -46,7 +46,8 @@ public class StltRemoteSatelliteFactory
         long initflags,
         String ipRef,
         Map<String, Integer> portsRef,
-        Boolean useZstdRef
+        Boolean useZstdRef,
+        boolean useIPv6Ref
     )
         throws ImplementationError
     {
@@ -61,6 +62,7 @@ public class StltRemoteSatelliteFactory
                 ipRef,
                 portsRef,
                 useZstdRef,
+                useIPv6Ref,
                 linRemoteNameRef,
                 nodeRef,
                 (StateFlagsPersistence<StltRemote>) noopFlagDriver,

@@ -122,6 +122,7 @@ public class ApplyRemote implements ApiCall
             proto.getTargetIp(),
             new TreeMap<>(proto.getTargetPortsMap()),
             proto.getUseZstd(),
+            proto.getUseIpv6(),
             fullSyncId,
             updateId
         );

@@ -5,6 +5,7 @@ import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlConfApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRemoteApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
+import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.RemoteName;
 import com.linbit.linstor.core.objects.Node;
@@ -28,6 +29,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class RemoteApiTest extends ApiTestBase
 {
@@ -287,8 +289,67 @@ public class RemoteApiTest extends ApiTestBase
             .isEqualTo("http://10.0.0.1:3370");
         assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("https://somehost").toString())
             .isEqualTo("https://somehost:3371");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("http://somehost/").toString())
+            .isEqualTo("http://somehost:3370");
         assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("http://somehost:8080").toString())
             .isEqualTo("http://somehost:8080");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("[1234::1]").toString())
+            .isEqualTo("http://[1234::1]:3370");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("[::1]").toString())
+            .isEqualTo("http://[::1]:3370");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("::1").toString())
+            .isEqualTo("http://[::1]:3370");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("https://fe80::abcd").toString())
+            .isEqualTo("https://[fe80::abcd]:3371");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("https://[1234::1]").toString())
+            .isEqualTo("https://[1234::1]:3371");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("http://[1234::1]:8080").toString())
+            .isEqualTo("http://[1234::1]:8080");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("https://[1234::1]:8080").toString())
+            .isEqualTo("https://[1234::1]:8080");
+
+        // documenting the following behavior as expected.
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("2001:db8::1:4000").toString())
+            .isEqualTo("http://[2001:db8::1:4000]:3370");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("[2001:db8::1]:4000").toString())
+            .isEqualTo("http://[2001:db8::1]:4000");
+    }
+
+    @Test
+    public void createUrlWithDefaultsKeepsGivenPortWithoutProtocol()
+    {
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("somehost:8080").toString())
+            .isEqualTo("http://somehost:8080");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("[1234::1]:8080").toString())
+            .isEqualTo("http://[1234::1]:8080");
+    }
+
+    @Test
+    public void createUrlWithDefaultsDropsPathAndUserInfo()
+    {
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("http://somehost:8080/").toString())
+            .isEqualTo("http://somehost:8080");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("http://somehost:8080/v1").toString())
+            .isEqualTo("http://somehost:8080");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("somehost/v1").toString())
+            .isEqualTo("http://somehost:3370");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("::1/v1").toString())
+            .isEqualTo("http://[::1]:3370");
+        assertThat(CtrlRemoteApiCallHandler.createUrlWithDefaults("https://user@somehost").toString())
+            .isEqualTo("https://somehost:3371");
+    }
+
+    @Test
+    public void createUrlWithDefaultsRejectsUrlWithoutHost()
+    {
+        // no authority at all
+        assertThatThrownBy(() -> CtrlRemoteApiCallHandler.createUrlWithDefaults("/v1"))
+            .isInstanceOf(ApiRcException.class);
+        // the authority is neither "host[:port]" nor an IPv6 address
+        assertThatThrownBy(() -> CtrlRemoteApiCallHandler.createUrlWithDefaults("1.2.3.4:5:6"))
+            .isInstanceOf(ApiRcException.class);
+        assertThatThrownBy(() -> CtrlRemoteApiCallHandler.createUrlWithDefaults("http://somehost:notaport"))
+            .isInstanceOf(ApiRcException.class);
     }
 
     /*

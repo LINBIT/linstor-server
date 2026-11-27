@@ -12,6 +12,7 @@ public class StltRemotePojo implements Comparable<StltRemotePojo>
     private final String ip;
     private final Map<String, Integer> ports;
     private final Boolean useZstd;
+    private final Boolean useIPv6;
     private final Long fullSyncId;
     private final Long updateId;
 
@@ -23,6 +24,7 @@ public class StltRemotePojo implements Comparable<StltRemotePojo>
         String ipRet,
         Map<String, Integer> portsRef,
         Boolean useZstdRef,
+        Boolean useIPv6Ref,
         Long fullSyncIdRef,
         Long updateIdRef
     )
@@ -34,6 +36,7 @@ public class StltRemotePojo implements Comparable<StltRemotePojo>
         ip = ipRet;
         ports = portsRef;
         useZstd = useZstdRef;
+        useIPv6 = useIPv6Ref;
         fullSyncId = fullSyncIdRef;
         updateId = updateIdRef;
     }
@@ -71,6 +74,11 @@ public class StltRemotePojo implements Comparable<StltRemotePojo>
     public Boolean useZstd()
     {
         return useZstd;
+    }
+
+    public Boolean useIPv6()
+    {
+        return useIPv6;
     }
 
     public Long getFullSyncId()

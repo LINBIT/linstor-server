@@ -87,7 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: Switching `REST/AutoHTTPS` off no longer leaves the controller without REST API until it is restarted
 - Snapshots are no longer counted twice in the reserved capacity of their storage pool until the controller restarts.
   This made "rg qsi" and the autoplacer reject pools that still had free space.
-  
+- Fixed linstor-to-linstor backup shipping with IPv6 addresses. Note that S3 in combination with IPv6 addresses must
+  use path-style
+
 ## [1.36.0-beta.1] - 2026-11-16
 
 ### Added

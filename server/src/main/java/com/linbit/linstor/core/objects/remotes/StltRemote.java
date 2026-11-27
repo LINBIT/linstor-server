@@ -35,6 +35,7 @@ public class StltRemote extends AbsRemote
     private final TransactionSimpleObject<StltRemote, String> ip;
     private final TransactionMap<StltRemote, String, Integer> ports;
     private final TransactionSimpleObject<StltRemote, Boolean> useZstd;
+    private final TransactionSimpleObject<StltRemote, Boolean> useIPv6;
     private final StateFlags<Flags> flags;
     // this remoteName references the complete cluster instead of only the stlt the shipping should go to
     private final RemoteName linstorRemoteName;
@@ -50,6 +51,7 @@ public class StltRemote extends AbsRemote
         String ipRef,
         Map<String, Integer> portRef,
         @Nullable Boolean useZstdRef,
+        boolean useIPv6Ref,
         RemoteName linstorRemoteNameRef,
         Node nodeRef,
         StateFlagsPersistence<StltRemote> stateFlagsDriverRef,
@@ -66,6 +68,7 @@ public class StltRemote extends AbsRemote
         ip = transObjFactory.createTransactionSimpleObject(this, ipRef, null);
         ports = transObjFactory.createTransactionPrimitiveMap(this, portRef, null);
         useZstd = transObjFactory.createTransactionSimpleObject(this, useZstdRef != null && useZstdRef, null);
+        useIPv6 = transObjFactory.createTransactionSimpleObject(this, useIPv6Ref, null);
 
         flags = transObjFactory.createStateFlagsImpl(
             this,
@@ -78,6 +81,7 @@ public class StltRemote extends AbsRemote
             ip,
             ports,
             useZstd,
+            useIPv6,
             flags,
             deleted
         );
@@ -205,6 +209,18 @@ public class StltRemote extends AbsRemote
         useZstd.set(useZstdRef == null ? false : useZstdRef);
     }
 
+    public boolean getUseIPv6()
+    {
+        checkDeleted();
+        return useIPv6.get();
+    }
+
+    public void setUseIPv6(boolean useIPv6Ref) throws DatabaseException
+    {
+        checkDeleted();
+        useIPv6.set(useIPv6Ref);
+    }
+
     @Override
     public StateFlags<Flags> getFlags()
     {
@@ -229,6 +245,7 @@ public class StltRemote extends AbsRemote
             ip.get(),
             ports,
             useZstd.get(),
+            useIPv6.get(),
             fullSyncId,
             updateId
         );
@@ -245,6 +262,7 @@ public class StltRemote extends AbsRemote
         ports.clear();
         ports.putAll(apiData.getPorts());
         useZstd.set(apiData.useZstd());
+        useIPv6.set(apiData.useIPv6());
 
         flags.resetFlagsTo(Flags.restoreFlags(apiData.getFlags()));
     }
@@ -260,8 +278,6 @@ public class StltRemote extends AbsRemote
     {
         if (!deleted.get())
         {
-
-
             activateTransMgr();
 
             deleted.set(true);

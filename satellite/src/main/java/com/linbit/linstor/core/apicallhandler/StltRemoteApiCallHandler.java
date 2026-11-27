@@ -168,7 +168,8 @@ public class StltRemoteApiCallHandler
                 stltRemotePojo.getFlags(),
                 stltRemotePojo.getIp(),
                 stltRemotePojo.getPorts(),
-                stltRemotePojo.useZstd()
+                stltRemotePojo.useZstd(),
+                stltRemotePojo.useIPv6()
             );
 
             localStltRemote.applyApiData(stltRemotePojo);

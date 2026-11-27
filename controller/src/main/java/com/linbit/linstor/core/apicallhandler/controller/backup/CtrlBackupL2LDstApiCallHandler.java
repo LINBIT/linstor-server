@@ -634,7 +634,6 @@ public class CtrlBackupL2LDstApiCallHandler
         ApiCallRcImpl responses = new ApiCallRcImpl();
         try
         {
-            NetInterface netIf = null;
             AbsRemote remote = remoteRepo.get(new RemoteName(remoteName, true));
             Map<String, Integer> ports;
             if (remote instanceof StltRemote stltRemote)
@@ -650,18 +649,6 @@ public class CtrlBackupL2LDstApiCallHandler
             Snapshot snap = ctrlApiDataLoader.loadSnapshotDfn(rscName, snapName)
                 .getSnapshot(new NodeName(nodeName));
             BackupShippingDstData data = backupInfoMgr.getL2LDstData(snap);
-            Node node = snap.getNode();
-            if (data.getDstNetIfName() != null)
-            {
-                netIf = node.getNetInterface(
-                    LinstorParsingUtils.asNetInterfaceName(data.getDstNetIfName())
-                );
-            }
-            if (netIf == null)
-            {
-                netIf = node.iterateNetInterfaces().next();
-            }
-
 
             String srcStltRemoteName;
             synchronized (dstToSrcStltRemoteNameMap)
@@ -671,6 +658,7 @@ public class CtrlBackupL2LDstApiCallHandler
 
             boolean useZstd = data.getStltRemote().useZstd();
 
+            NetInterface netIf = getNetIf(snap.getNode(), data.getDstNetIfName());
             flux = backupShippingRestClient.sendBackupReceiveRequest(
                 new BackupShippingReceiveRequest(
                     true,
@@ -684,8 +672,10 @@ public class CtrlBackupL2LDstApiCallHandler
                     useZstd,
                     srcStltRemoteName
                 )
-            ).thenMany(Flux.empty()); // request is from stlt, so instead of converting from JsonGenTypes.ApiCallRc to
-                                      // ApiCallRc the response gets ignored
+            )
+                // request is from stlt, so instead of converting from JsonGenTypes.ApiCallRc to ApiCallRc the response
+                // gets ignored
+                .thenMany(Flux.empty());
         }
         catch (InvalidNameException exc)
         {
@@ -698,6 +688,22 @@ public class CtrlBackupL2LDstApiCallHandler
             flux = Flux.just(responses);
         }
         return flux;
+    }
+
+    public static NetInterface getNetIf(Node nodeRef, @Nullable String dstNetIfNameRef)
+    {
+        @Nullable NetInterface ret = null;
+        if (dstNetIfNameRef != null)
+        {
+            ret = nodeRef.getNetInterface(
+                LinstorParsingUtils.asNetInterfaceName(dstNetIfNameRef)
+            );
+        }
+        if (ret == null)
+        {
+            ret = nodeRef.iterateNetInterfaces().next();
+        }
+        return ret;
     }
 
     public Flux<ApiCallRc> prepareForAbort(
