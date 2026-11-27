@@ -64,6 +64,7 @@ import com.linbit.linstor.layer.LayerSizeCalculatorModule;
 import com.linbit.linstor.layer.resource.AbsRscLayerHelper;
 import com.linbit.linstor.logging.LoggingModule;
 import com.linbit.linstor.logging.StdErrorReporter;
+import com.linbit.linstor.logging.StdErrorReporterTestBuilder;
 import com.linbit.linstor.modularcrypto.CryptoProviderLoader;
 import com.linbit.linstor.modularcrypto.JclCryptoModule;
 import com.linbit.linstor.netcom.Peer;
@@ -91,7 +92,6 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Provider;
 
-import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -145,8 +145,7 @@ public abstract class GenericDbBase implements GenericDbTestConstants
     private static final int PROPS_COL_ID_KEY = 2;
     private static final int PROPS_COL_ID_VAL = 3;
 
-    protected static StdErrorReporter errorReporter =
-        new StdErrorReporter("TESTS", Paths.get("build/test-logs"), true, "", "INFO", "TRACE");
+    protected static StdErrorReporter errorReporter = new StdErrorReporterTestBuilder().build();
 
     // This connection pool is shared between the tests
     protected static DbConnectionPool dbConnPool;
@@ -293,8 +292,7 @@ public abstract class GenericDbBase implements GenericDbTestConstants
 
     @BeforeClass
     public static void setUpBeforeClass()
-        throws DatabaseException, SQLException, InvalidNameException, InitializationException,
-        ClassNotFoundException
+        throws InitializationException, ClassNotFoundException
     {
         synchronized (SYNC_OBJ)
         {

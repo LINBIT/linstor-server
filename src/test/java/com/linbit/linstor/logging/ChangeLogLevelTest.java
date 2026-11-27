@@ -2,8 +2,6 @@ package com.linbit.linstor.logging;
 
 import com.linbit.linstor.dbdrivers.DatabaseException;
 
-import java.nio.file.Paths;
-
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -19,17 +17,13 @@ public class ChangeLogLevelTest
     @BeforeClass
     public static void setUpClass()
     {
-        reporter = new StdErrorReporter(
-            "test",
-            Paths.get(
-                // do not use "." otherwise we keep getting created an error-report.mv.db in the project root dir
-                "build/test-logs/changeLogLevel"
-            ),
-            true,
-            "node",
-            "INFO",
-            "DEBUG"
-        );
+        reporter = new StdErrorReporterTestBuilder()
+            .withModuleName("test")
+            // do not use "." otherwise we keep getting created an error-report.mv.db in the project root dir
+            .withLogDirectory("build/test-logs/changeLogLevel")
+            .withNodeName("node")
+            .withLinstorLogLevel("DEBUG")
+            .build();
         reporter = Mockito.spy(reporter);
         Mockito.doAnswer(invoc ->
         {

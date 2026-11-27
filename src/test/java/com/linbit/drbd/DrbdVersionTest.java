@@ -5,13 +5,10 @@ import com.linbit.extproc.ExtCmdFactory;
 import com.linbit.extproc.utils.TestExtCmd;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.StdErrorReporter;
+import com.linbit.linstor.logging.StdErrorReporterTestBuilder;
 import com.linbit.linstor.storage.kinds.ExtToolsInfo.Version;
 import com.linbit.linstor.testutils.EmptyErrorReporter;
 
-import static com.linbit.drbd.DrbdVersion.UNDETERMINED_VERSION_INT;
-import static com.linbit.drbd.DrbdVersion.VSN_QUERY_COMMAND;
-
-import java.nio.file.Paths;
 import java.util.HashSet;
 
 import org.junit.After;
@@ -21,6 +18,8 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import static com.linbit.drbd.DrbdVersion.UNDETERMINED_VERSION_INT;
+import static com.linbit.drbd.DrbdVersion.VSN_QUERY_COMMAND;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -39,14 +38,11 @@ public class DrbdVersionTest
     @BeforeClass
     public static void setUpClass()
     {
-        errorReporter = new StdErrorReporter(
-            "LINSTOR-UNITTESTS",
-            Paths.get("build/test-logs"),
-            true,
-            "",
-            null,
-            null
-        );
+        errorReporter = new StdErrorReporterTestBuilder()
+            .withModuleName("LINSTOR-UNITTESTS")
+            .withLogLevel(null)
+            .withLinstorLogLevel(null)
+            .build();
     }
 
     @Before

@@ -3,6 +3,7 @@ package com.linbit.linstor.layer.storage.utils;
 import com.linbit.ImplementationError;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.StdErrorReporter;
+import com.linbit.linstor.logging.StdErrorReporterTestBuilder;
 import com.linbit.linstor.storage.ProcCryptoEntry;
 
 import java.io.IOException;
@@ -62,14 +63,7 @@ public class ProcCryptoUtilsTest
     @BeforeClass
     public static void setUpClass()
     {
-        errorReporter = new StdErrorReporter(
-            "TESTS",
-            Paths.get("build/test-logs"),
-            true,
-            "",
-            "INFO",
-            "TRACE"
-        );
+        errorReporter = new StdErrorReporterTestBuilder().build();
     }
 
     @AfterClass

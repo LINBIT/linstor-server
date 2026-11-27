@@ -10,8 +10,8 @@ import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.logging.StdErrorReporter;
+import com.linbit.linstor.logging.StdErrorReporterTestBuilder;
 
-import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,14 +35,7 @@ import static org.mockito.Mockito.when;
 public class SatelliteRetcodeDispatcherTest
 {
     private static final long TEST_RETCODE = 12345L | ApiConsts.MASK_INFO;
-    protected static StdErrorReporter errorReporter = new StdErrorReporter(
-        "TESTS",
-        Paths.get("build/test-logs"),
-        true,
-        "",
-        "INFO",
-        "TRACE"
-    );
+    protected static StdErrorReporter errorReporter = new StdErrorReporterTestBuilder().build();
 
     private Resource rsc;
 

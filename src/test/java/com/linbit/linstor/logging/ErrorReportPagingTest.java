@@ -45,14 +45,13 @@ public class ErrorReportPagingTest
     public void setUp() throws Exception
     {
         deleteDirectory(Paths.get(TEST_LOG_DIR).toFile());
-        errReporter = new StdErrorReporter(
-            LinStor.CONTROLLER_MODULE,
-            Paths.get(TEST_LOG_DIR),
-            false,
-            "testnode",
-            "INFO",
-            "INFO"
-        );
+        errReporter = new StdErrorReporterTestBuilder()
+            .withModuleName(LinStor.CONTROLLER_MODULE)
+            .withLogDirectory(TEST_LOG_DIR)
+            .withPrintStackTraces(false)
+            .withNodeName("testnode")
+            .withLinstorLogLevel("INFO")
+            .build();
         errReporter.reportError(new IllegalStateException("state exc"));
         // keep the error-times distinct so that time-based sort assertions are deterministic
         Thread.sleep(10);

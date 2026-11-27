@@ -13,7 +13,6 @@ import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.utils.TimeUtils;
 
-
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -56,6 +55,8 @@ public final class StdErrorReporter extends BaseErrorReporter implements ErrorRe
     private final AtomicLong errorNr = new AtomicLong();
     private final Path baseLogDirectory;
     private final H2ErrorReporter h2ErrorReporter;
+    /** whether log calls assert that the thread has a log id. Should only be disabled in unit tests */
+    private final boolean enableHasLogIdAssertions;
 
     public StdErrorReporter(
         String moduleName,
@@ -66,8 +67,22 @@ public final class StdErrorReporter extends BaseErrorReporter implements ErrorRe
         @Nullable String linstorLogLevelRef
     )
     {
+        this(moduleName, logDirectory, printStackTraces, nodeName, logLevelRef, linstorLogLevelRef, true);
+    }
+
+    StdErrorReporter(
+        String moduleName,
+        Path logDirectory,
+        boolean printStackTraces,
+        String nodeName,
+        @Nullable String logLevelRef,
+        @Nullable String linstorLogLevelRef,
+        boolean enableHasLogIdAssertionsRef
+    )
+    {
         super(moduleName, printStackTraces, nodeName);
         this.baseLogDirectory = logDirectory;
+        enableHasLogIdAssertions = enableHasLogIdAssertionsRef;
         mainLogger = org.slf4j.LoggerFactory.getLogger(LinStor.PROGRAM + "/" + moduleName);
 
         // check if the log directory exists, generate if not
@@ -296,7 +311,6 @@ public final class StdErrorReporter extends BaseErrorReporter implements ErrorRe
             // write to PrintStream
             output.print(renderedReport);
 
-            // write to H2
             h2ErrorReporter.writeErrorReportToDB(
                 reportNr,
                 client,
@@ -678,15 +692,24 @@ public final class StdErrorReporter extends BaseErrorReporter implements ErrorRe
     }
 
     /**
-     * Only called if assertions are enabled (end-to-end tests). The failed assertion might kill a thread without
-     * anybody noticing, so the missing log id is also written as an error report.
+     * Only called if assertions are enabled. Unit tests are expected to pass enableHasLogIdAssertions = false to
+     * always pass this check.
+     * The failed assertion might kill a thread without anybody noticing, so the missing log id is also written as
+     * an error report.
      */
     private boolean hasLogId()
     {
-        final boolean ret = LogIdContext.current() != null;
+        final boolean ret = !enableHasLogIdAssertions || LogIdContext.current() != null;
         if (!ret)
         {
-            reportError(new ImplementationError(LogIdContext.MISSING_MSG));
+            if (h2ErrorReporter == null)
+            { // h2ErrorReporter can be null while the StdErrorReporter's constructor runs.
+                mainLogger.error(LogIdContext.MISSING_MSG);
+            }
+            else
+            {
+                reportError(new ImplementationError(LogIdContext.MISSING_MSG));
+            }
         }
         return ret;
     }

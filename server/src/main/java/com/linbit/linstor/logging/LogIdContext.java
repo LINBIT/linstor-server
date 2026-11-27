@@ -26,7 +26,8 @@ public final class LogIdContext
 {
     /**
      * Message of the assertion that every log call has to pass (see {@link StdErrorReporter}). Only checked if the
-     * JVM runs with assertions enabled, i.e. in end-to-end tests (unit tests disable it for that class).
+     * JVM runs with assertions enabled, i.e. in end-to-end tests (unit tests configure StdErrorReporter to disable
+     * the assertions).
      */
     public static final String MISSING_MSG = "Logging without a log id. The code running on this thread has to " +
         "open a log id (LogIdContext.openNew) or inherit the one of its creator (LogIdContext.wrap, " +

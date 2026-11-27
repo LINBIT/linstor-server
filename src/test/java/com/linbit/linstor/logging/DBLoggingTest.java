@@ -51,14 +51,13 @@ public class DBLoggingTest
     @Test
     public void testDBLogging() throws Exception
     {
-        StdErrorReporter errReporter = new StdErrorReporter(
-            LinStor.CONTROLLER_MODULE,
-            Paths.get(TEST_LOG_DIR),
-            false,
-            "testnode",
-            "TRACE",
-            "TRACE"
-        );
+        StdErrorReporter errReporter = new StdErrorReporterTestBuilder()
+            .withModuleName(LinStor.CONTROLLER_MODULE)
+            .withLogDirectory(TEST_LOG_DIR)
+            .withPrintStackTraces(false)
+            .withNodeName("testnode")
+            .withLogLevel("TRACE")
+            .build();
         ErrorReportResult reports;
         reports = errReporter.listReports(false, null, null, Collections.emptySet(), null, null);
         // self-test - just make sure that we start from an empty error DB and not get error reports from other unit

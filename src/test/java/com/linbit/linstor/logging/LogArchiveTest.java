@@ -47,14 +47,13 @@ public class LogArchiveTest
     public void setUp()
     {
         deleteDirectory(Paths.get(TEST_LOG_DIR).toFile());
-        errReporter = new StdErrorReporter(
-            LinStor.SATELLITE_MODULE,
-            Paths.get(TEST_LOG_DIR),
-            false,
-            "testnode",
-            "INFO",
-            "INFO"
-        );
+        errReporter = new StdErrorReporterTestBuilder()
+            .withModuleName(LinStor.SATELLITE_MODULE)
+            .withLogDirectory(TEST_LOG_DIR)
+            .withPrintStackTraces(false)
+            .withNodeName("testnode")
+            .withLinstorLogLevel("INFO")
+            .build();
     }
 
     @After

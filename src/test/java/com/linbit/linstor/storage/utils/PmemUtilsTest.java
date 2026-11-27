@@ -6,9 +6,9 @@ import com.linbit.extproc.utils.TestExtCmd.TestOutputData;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.layer.storage.utils.PmemUtils;
 import com.linbit.linstor.logging.StdErrorReporter;
+import com.linbit.linstor.logging.StdErrorReporterTestBuilder;
 import com.linbit.linstor.storage.StorageException;
 
-import java.nio.file.Paths;
 import java.util.HashSet;
 
 import org.junit.After;
@@ -22,7 +22,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-public class PmenUtilsTest
+public class PmemUtilsTest
 {
     private static StdErrorReporter errorReporter;
     private TestExtCmd ec;
@@ -30,15 +30,13 @@ public class PmenUtilsTest
     @BeforeClass
     public static void setUpClass()
     {
-        errorReporter = new StdErrorReporter(
-            "LINSTOR-UNITTESTS",
-            Paths.get("build/test-logs"),
-            true,
-            "",
-            null,
-            null
-        );
+        errorReporter = new StdErrorReporterTestBuilder()
+            .withModuleName("LINSTOR-UNITTESTS")
+            .withLogLevel(null)
+            .withLinstorLogLevel(null)
+            .build();
     }
+
     @Before
     public void setUp()
     {

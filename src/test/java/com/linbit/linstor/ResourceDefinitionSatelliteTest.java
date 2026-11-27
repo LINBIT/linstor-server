@@ -18,6 +18,7 @@ import com.linbit.linstor.core.types.TcpPortNumber;
 import com.linbit.linstor.dbdrivers.SatelliteDbModule;
 import com.linbit.linstor.logging.LoggingModule;
 import com.linbit.linstor.logging.StdErrorReporter;
+import com.linbit.linstor.logging.StdErrorReporterTestBuilder;
 import com.linbit.linstor.security.TestApiModule;
 import com.linbit.linstor.storage.interfaces.layers.drbd.DrbdRscDfnObject.TransportType;
 import com.linbit.linstor.transaction.manager.SatelliteTransactionMgr;
@@ -27,7 +28,6 @@ import com.linbit.linstor.transaction.manager.TransactionMgr;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
-import java.nio.file.Paths;
 import java.util.UUID;
 
 import com.google.inject.Guice;
@@ -70,7 +70,10 @@ public class ResourceDefinitionSatelliteTest
     @Before
     public void setUp() throws Exception
     {
-        errorReporter = new StdErrorReporter("TESTS", Paths.get("build/test-logs"), true, "", null, null);
+        errorReporter = new StdErrorReporterTestBuilder()
+            .withLogLevel(null)
+            .withLinstorLogLevel(null)
+            .build();
         Injector injector = Guice.createInjector(
             new GuiceConfigModule(),
             new LoggingModule(errorReporter),
