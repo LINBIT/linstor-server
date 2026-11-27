@@ -116,7 +116,11 @@ public class CtrlRscAutoHelper
     {
         return scopeRunner.fluxInTransactionalScope(
             "Create storage pool",
-            lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
+            // the auto-helpers also read controller properties
+            lockGuardFactory.createDeferred()
+                .read(LockObj.CTRL_CONFIG)
+                .write(LockObj.NODES_MAP, LockObj.RSC_DFN_MAP)
+                .build(),
             () -> manageAllInTransaction(autoCtxWithoutRscDfn)
         );
     }
@@ -171,7 +175,11 @@ public class CtrlRscAutoHelper
     {
         return scopeRunner.fluxInTransactionalScope(
             "Create storage pool",
-            lockGuardFactory.buildDeferred(LockType.WRITE, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
+            // the auto-helpers also read controller properties
+            lockGuardFactory.createDeferred()
+                .read(LockObj.CTRL_CONFIG)
+                .write(LockObj.NODES_MAP, LockObj.RSC_DFN_MAP)
+                .build(),
             () -> manage(autoCtx).flux()
         );
     }
