@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as they share one DRBD node ID
 - Fixed a snapshot canceled for a non-UpToDate peer staying in DELETING when the resource has an inactive copy in a
   shared storage pool
+- Satellite: Starting a CBT session on a node without the snapshot no longer fails with `Wrong medium type`
 
 ## [1.36.0-beta.1] - 2026-11-16
 

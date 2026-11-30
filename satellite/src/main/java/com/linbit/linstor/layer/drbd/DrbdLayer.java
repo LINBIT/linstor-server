@@ -1177,19 +1177,50 @@ public class DrbdLayer implements DeviceLayer
         }
         if (sessionSnapName != null)
         {
+            List<String> devicePaths = new ArrayList<>();
             for (DrbdVlmData<Resource> drbdVlmData : drbdRscData.getVlmLayerObjects().values())
             {
                 @Nullable String devicePath = drbdVlmData.getDevicePath();
                 if (drbdVlmData.exists() && devicePath != null)
                 {
-                    Commands.genericExecutor(
-                        extCmdFactory.create(),
-                        new String[] {"blockdev", "--setro", devicePath},
-                        "Failed to set the DRBD device " + devicePath + " of the CBT session read-only",
-                        "Failed to set the DRBD device " + devicePath + " of the CBT session read-only"
-                    );
+                    devicePaths.add(devicePath);
                 }
             }
+            if (!devicePaths.isEmpty() && drbdRscData.getAbsResource().isDrbdDiskless())
+            {
+                waitConnectForCbtSession(drbdRscData);
+            }
+            for (String devicePath : devicePaths)
+            {
+                Commands.genericExecutor(
+                    extCmdFactory.create(),
+                    new String[] {"blockdev", "--setro", devicePath},
+                    "Failed to set the DRBD device " + devicePath + " of the CBT session read-only",
+                    "Failed to set the DRBD device " + devicePath + " of the CBT session read-only"
+                );
+            }
+        }
+    }
+
+    /**
+     * blockdev has to open the device, and DRBD only lets a diskless device be opened while the snapshot node is
+     * connected, which it usually is not yet right after the adjust. The open itself would wait for the connection,
+     * but only for DRBD's auto-promote-timeout, and on older kernels (5.4) the waiting open even blocks the connect
+     * it waits for. So wait here, where the device is not held open.
+     */
+    private void waitConnectForCbtSession(DrbdRscData<Resource> drbdRscData) throws StorageException
+    {
+        try
+        {
+            drbdUtils.waitConnectResource(drbdRscData, DrbdAdm.WAIT_CONNECT_RES_TIME);
+        }
+        catch (ExtCmdFailedException exc)
+        {
+            throw new StorageException(
+                "The diskless DRBD resource " + drbdRscData.getSuffixedResourceName() +
+                    " of the CBT session did not connect to the snapshot node",
+                exc
+            );
         }
     }
 
