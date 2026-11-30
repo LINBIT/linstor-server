@@ -4,7 +4,9 @@ import com.linbit.ImplementationError;
 import com.linbit.InvalidNameException;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.PriorityProps;
+import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiConsts;
+import com.linbit.linstor.api.pojo.ExtFileStatusPojo;
 import com.linbit.linstor.core.CoreModule.ExternalFileMap;
 import com.linbit.linstor.core.CoreModule.ResourceDefinitionMap;
 import com.linbit.linstor.core.cfg.StltConfig;
@@ -16,7 +18,6 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.ErrorReporter;
-import com.linbit.linstor.api.pojo.ExtFileStatusPojo;
 import com.linbit.linstor.storage.StorageException;
 import com.linbit.linstor.utils.ByteUtils;
 import com.linbit.utils.StringUtils;
@@ -162,9 +163,9 @@ public class StltExternalFileHandler
             Map<String, String> files = prioProps.renderRelativeMap(InternalApiConsts.NAMESPC_FILES);
             for (Entry<String, String> file : files.entrySet())
             {
+                ExternalFileName extFileName = new ExternalFileName("/" + file.getKey());
                 if (file.getValue().equals(ApiConsts.VAL_TRUE))
                 {
-                    ExternalFileName extFileName = new ExternalFileName("/" + file.getKey());
                     ret.add(extFileName);
 
                     lazyAdd(rscDfnToExtFilesMap, rscName, extFileName);
@@ -187,6 +188,7 @@ public class StltExternalFileHandler
                     if (requestedByRscDfnSet.isEmpty())
                     {
                         delete(extFileName);
+                        extFileRequestedByRscDfnsMap.remove(extFileName);
                     }
                     else
                     {
@@ -199,14 +201,22 @@ public class StltExternalFileHandler
             }
         }
 
-        rscDfnToExtFilesMap.put(rscName, ret);
+        if (!ret.isEmpty())
+        {
+            rscDfnToExtFilesMap.put(rscName, ret);
+        }
+        else
+        {
+            // no entries left to keep this entry in the map
+            rscDfnToExtFilesMap.remove(rscName);
+        }
 
         return ret;
     }
 
     private <K, V> void lazyAdd(Map<K, Set<V>> map, K key, V value)
     {
-        Set<V> set = map.get(key);
+        @Nullable Set<V> set = map.get(key);
         if (set == null)
         {
             set = new HashSet<>();
