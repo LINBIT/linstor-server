@@ -121,7 +121,7 @@ project(':server') {
         api 'info.picocli:picocli:4.7.7'
 
         // project-reactor
-        api platform('io.projectreactor:reactor-bom:2025.0.8')
+        api platform('io.projectreactor:reactor-bom:2025.0.9')
         // add dependencies without a version number
         api 'io.projectreactor:reactor-core'
         // lets reactor restore the MDC log id from the subscriber context on thread hops
