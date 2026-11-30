@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- K8s CRD backend: the controller's cache of CRD clients is now thread-safe; concurrent first use at startup
+  could throw a ConcurrentModificationException that killed SpaceTrackingService, leaving `/health` at 500 until
+  the startup probe restarted the controller (#585)
 - Clone: LVM-thin clones are taken from the snapshot made while the source was suspended, instead of from the
   source volume after it was resumed, which could contain later writes and differ between volumes
 - physical-storage: VDO-backed LVM-thin pools now pass discards down to VDO, so space freed in the thin pool is

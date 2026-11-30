@@ -28,12 +28,12 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -98,7 +98,8 @@ public class DbK8sCrd implements ControllerK8sCrdDatabase
 
     private @Nullable KubernetesClient k8sClient;
 
-    private @Nullable HashMap<Class<? extends LinstorCrd<? extends LinstorSpec<?, ?>>>, K8sResourceClient<?>> k8sCachingClient;
+    private @Nullable ConcurrentHashMap<Class<? extends LinstorCrd<? extends LinstorSpec<?, ?>>>, K8sResourceClient<?>>
+        k8sCachingClient;
 
     static
     {
@@ -447,7 +448,7 @@ public class DbK8sCrd implements ControllerK8sCrdDatabase
         // as we rely on the old behavior we revert this, to the old write DATE as timestamps
         // https://github.com/fabric8io/kubernetes-client/pull/5962
         customMapper.enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        k8sCachingClient = new HashMap<>();
+        k8sCachingClient = new ConcurrentHashMap<>();
         atomicStarted.set(true);
     }
 
