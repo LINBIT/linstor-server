@@ -187,8 +187,19 @@ public class StltExternalFileHandler
                 {
                     if (requestedByRscDfnSet.isEmpty())
                     {
-                        delete(extFileName);
-                        extFileRequestedByRscDfnsMap.remove(extFileName);
+                        try
+                        {
+                            delete(extFileName);
+                            extFileRequestedByRscDfnsMap.remove(extFileName);
+                        }
+                        catch (NotDeletingBecauseNotWhitelistedException exc)
+                        {
+                            // we do not want to retry
+                            extFileRequestedByRscDfnsMap.remove(extFileName);
+                            // DO NOT move .remove(..) call into a finally block: after any other exception, for example
+                            // an IOException, we still want to retry the deletion
+                            throw exc;
+                        }
                     }
                     else
                     {
@@ -226,7 +237,7 @@ public class StltExternalFileHandler
     }
 
     private void rewriteIfNeeded(Set<ExternalFileName> requestedExternalFilesRef)
-        throws InvalidNameException, StorageException, DatabaseException
+        throws StorageException, DatabaseException
     {
         for (ExternalFileName extFileName : requestedExternalFilesRef)
         {
@@ -235,39 +246,25 @@ public class StltExternalFileHandler
             {
                 throw new ImplementationError("Unknown external file requested");
             }
-            if (
-                !externalFile.alreadyWritten() &&
-                externalFile.getContent().length > 0 &&
-                isWhitelisted(externalFile)
-            )
+            if (!externalFile.alreadyWritten() && externalFile.getContent().length > 0)
             {
-                rewrite(externalFile);
+                if (isWhitelisted(externalFile))
+                {
+                    rewrite(externalFile);
+                }
+                else
+                {
+                    throw cannotDeployBecauseNotWhitelistedException(externalFile);
+                }
             }
         }
     }
 
-    private boolean isWhitelisted(ExternalFile externalFileRef) throws StorageException
+    private boolean isWhitelisted(ExternalFile externalFileRef)
     {
         Path extFilePath = Paths.get(externalFileRef.getName().extFileName).normalize();
-        boolean whitelisted = stltCfg.getWhitelistedExternalFilePaths().contains(extFilePath.getParent());
-        if (!whitelisted)
-        {
-            // keep the message text as is: at least LINSTOR Gateway still matches on
-            // "does not have a whitelisted parent" as long as older satellites are around
-            throw new StorageException(
-                "The path " + extFilePath + " does not have a whitelisted parent. Allowed parent directories: " +
-                    stltCfg.getWhitelistedExternalFilePaths(),
-                null,
-                "The parent directory of the external file is not listed in the satellite's 'allowExtFiles' " +
-                    "configuration",
-                "Add the directory to the 'allowExtFiles' list in the [files] section of the satellite " +
-                    "configuration (usually /etc/linstor/linstor_satellite.toml) and restart the satellite",
-                null,
-                ApiConsts.FAIL_ACC_DENIED_EXT_FILE,
-                null
-            );
-        }
-        return true;
+        @Nullable Set<Path> whitelistedExternalFilePaths = stltCfg.getWhitelistedExternalFilePaths();
+        return whitelistedExternalFilePaths != null && whitelistedExternalFilePaths.contains(extFilePath.getParent());
     }
 
     /**
@@ -388,7 +385,7 @@ public class StltExternalFileHandler
         boolean contentMatch = false;
         String actualPathStr = "";
 
-        if (Files.exists(actualPath))
+        if (isWhitelisted(externalFile) && Files.exists(actualPath))
         {
             actualPathStr = actualPath.toString();
             try
@@ -413,35 +410,82 @@ public class StltExternalFileHandler
         {
             ExternalFile extFile = extFileMap.get(extFileNameRef);
             String canonical = extFileNameRef.extFileName;
-
-            errorReporter.logTrace("Deleting external file: %s", canonical);
             Path canonicalPath = Paths.get(canonical);
-            if (Files.deleteIfExists(canonicalPath) && drbdReactorSnippetReloader.isSnippet(canonicalPath))
+            if (isWhitelisted(extFile))
             {
-                drbdReactorSnippetReloader.snippetChanged(canonicalPath);
-            }
-
-            // also delete all alternative-suffix variants
-            for (String suffix : extFile.getAltSuffixes())
-            {
-                Path altPath = Paths.get(canonical + suffix);
-                if (Files.deleteIfExists(altPath))
+                errorReporter.logTrace("Deleting external file: %s", canonicalPath);
+                if (Files.deleteIfExists(canonicalPath) && drbdReactorSnippetReloader.isSnippet(canonicalPath))
                 {
-                    errorReporter.logTrace("Deleted alternative external file: %s", altPath);
+                    drbdReactorSnippetReloader.snippetChanged(canonicalPath);
                 }
-            }
 
-            if (!extFile.isDeleted())
-            {
-                extFile.setAlreadyWritten(false);
+                // also delete all alternative-suffix variants
+                for (String suffix : extFile.getAltSuffixes())
+                {
+                    Path altPath = Paths.get(canonical + suffix);
+                    if (Files.deleteIfExists(altPath))
+                    {
+                        errorReporter.logTrace("Deleted alternative external file: %s", altPath);
+                    }
+                }
+
+                if (!extFile.isDeleted())
+                {
+                    extFile.setAlreadyWritten(false);
+                }
+                errorReporter.logInfo("External file %s deleted.", canonicalPath);
             }
-            errorReporter.logInfo("External file %s deleted.", extFileNameRef);
+            else if (Files.exists(canonicalPath))
+            {
+                throw new NotDeletingBecauseNotWhitelistedException(
+                    canonicalPath,
+                    stltCfg.getWhitelistedExternalFilePaths()
+                );
+            }
         }
         catch (IOException exc)
         {
             throw new StorageException(
                 "Failed to remove external file " + extFileNameRef.extFileName,
                 exc
+            );
+        }
+    }
+
+    private StorageException cannotDeployBecauseNotWhitelistedException(ExternalFile externalFileRef)
+    {
+        // keep the message text as is: at least LINSTOR Gateway still matches on
+        // "does not have a whitelisted parent" as long as older satellites are around
+        return new StorageException(
+            "The path " + externalFileRef.getName().extFileName +
+                " does not have a whitelisted parent. Allowed parent directories: " +
+                stltCfg.getWhitelistedExternalFilePaths(),
+            null,
+            "The parent directory of the external file is not listed in the satellite's 'allowExtFiles' " +
+                "configuration",
+            "Add the directory to the 'allowExtFiles' list in the [files] section of the satellite " +
+                "configuration (usually /etc/linstor/linstor_satellite.toml) and restart the satellite",
+            null,
+            ApiConsts.FAIL_ACC_DENIED_EXT_FILE,
+            null
+        );
+    }
+
+    private static class NotDeletingBecauseNotWhitelistedException extends StorageException
+    {
+        private static final long serialVersionUID = 4116598302936447911L;
+
+        private NotDeletingBecauseNotWhitelistedException(Path resolvedPathRef, @Nullable Set<Path> stltWhiteListRef)
+        {
+            super(
+                "Did not delete file '" + resolvedPathRef + "' during undeploy, because file does not have a " +
+                "whitelisted parent",
+                null,
+                "The given file has no whitelisted parent",
+                "Check manually whether the file should exist",
+                "File: '" + resolvedPathRef + "', Allowed parent directories:\n" + stltWhiteListRef,
+                ApiConsts.FAIL_ACC_DENIED_EXT_FILE,
+                null
             );
         }
     }
