@@ -749,12 +749,20 @@ public class DrbdLayer implements DeviceLayer
         {
             // hasMetaData needs to be run after child-resource processed
             List<DrbdVlmData<Resource>> createMetaData = new ArrayList<>();
-            if (!drbdRscData.getAbsResource().isDrbdDiskless() && !skipDisk)
+            AbsRscLayerObject<Resource> dataChild = drbdRscData.getChildBySuffix(RscLayerSuffixes.SUFFIX_DATA);
+            AbsRscLayerObject<Resource> metaChild = drbdRscData.getChildBySuffix(RscLayerSuffixes.SUFFIX_DRBD_META);
+            boolean dataChildIgnored = dataChild != null && dataChild.hasAnyPreventExecutionIgnoreReason();
+            boolean metaChildIgnored = metaChild != null && metaChild.hasAnyPreventExecutionIgnoreReason();
+            if (!drbdRscData.getAbsResource().isDrbdDiskless() && !skipDisk && !dataChildIgnored)
             {
-                // do not try to create meta data while the resource is diskless or skipDisk is enabled
+                // do not try to create meta data while the resource is diskless, skipDisk is enabled,
+                // or the storage child is ignored
                 for (DrbdVlmData<Resource> drbdVlmData : checkMetaData)
                 {
-                    if (!hasMetaData(drbdVlmData) || needsNewMetaData(drbdVlmData, drbdSetupStatus))
+                    boolean externalMd = drbdVlmData.isUsingExternalMetaData();
+                    boolean canCreateMd = drbdVlmData.getDataDevice() != null &&
+                        (!externalMd || (!metaChildIgnored && drbdVlmData.getMetaDiskPath() != null));
+                    if (canCreateMd && (!hasMetaData(drbdVlmData) || needsNewMetaData(drbdVlmData, drbdSetupStatus)))
                     {
                         createMetaData.add(drbdVlmData);
                     }

@@ -9,6 +9,8 @@ import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer.CtrlStltS
 import com.linbit.linstor.api.protobuf.internal.IntFullSyncResponse;
 import com.linbit.linstor.core.CoreModule;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlTransactionHelper;
+import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.objects.ExternalFile;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.NodeConnection;
@@ -18,6 +20,7 @@ import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.remotes.AbsRemote;
 import com.linbit.linstor.core.repository.ExternalFileRepository;
 import com.linbit.linstor.core.repository.RemoteRepository;
+import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.TcpConnectorPeer;
@@ -62,6 +65,8 @@ public class CtrlFullSyncApiCallHandler
     private final RemoteRepository remoteRepo;
     private final IntFullSyncResponse fullSyncResponse;
     private final ExternalFileRepository externalFilesRepo;
+    private final CtrlRscLayerDataFactory ctrlRscLayerDataFactory;
+    private final CtrlTransactionHelper ctrlTransactionHelper;
 
     @Inject
     CtrlFullSyncApiCallHandler(
@@ -75,7 +80,9 @@ public class CtrlFullSyncApiCallHandler
         @Named(CoreModule.REMOTE_MAP_LOCK) ReadWriteLock remoteMapLockRef,
         IntFullSyncResponse fullSyncResponseRef,
         ExternalFileRepository externalFilesRepoRef,
-        RemoteRepository remoteRepoRef
+        RemoteRepository remoteRepoRef,
+        CtrlRscLayerDataFactory ctrlRscLayerDataFactoryRef,
+        CtrlTransactionHelper ctrlTransactionHelperRef
     )
     {
         errorReporter = errorReporterRef;
@@ -89,6 +96,8 @@ public class CtrlFullSyncApiCallHandler
         remoteRepo = remoteRepoRef;
         fullSyncResponse = fullSyncResponseRef;
         externalFilesRepo = externalFilesRepoRef;
+        ctrlRscLayerDataFactory = ctrlRscLayerDataFactoryRef;
+        ctrlTransactionHelper = ctrlTransactionHelperRef;
     }
 
     public Flux<?> sendFullSync(Node satelliteNode, long expectedFullSyncId)
@@ -98,11 +107,11 @@ public class CtrlFullSyncApiCallHandler
 
     public Flux<ApiCallRc> sendFullSync(Node satelliteNode, long expectedFullSyncId, boolean waitForAnswer)
     {
-        return scopeRunner.fluxInTransactionlessScope(
+        return scopeRunner.fluxInTransactionalScope(
             "Send full sync",
             LockGuard.createDeferred(
                 nodesMapLock.readLock(),
-                rscDfnMapLock.readLock(),
+                rscDfnMapLock.writeLock(),
                 storPoolDfnMapLock.readLock(),
                 externalFilesMapLock.readLock(),
                 remoteMapLock.readLock(),
@@ -137,6 +146,7 @@ public class CtrlFullSyncApiCallHandler
 
         for (Resource rsc : satelliteNode.streamResources().collect(toList()))
         {
+            ResourceDataUtils.recalculateVolatileRscData(ctrlRscLayerDataFactory, rsc);
             rscs.add(rsc);
             Iterator<Resource> otherRscIterator = rsc.getResourceDefinition().iterateResource();
             while (otherRscIterator.hasNext())
@@ -149,6 +159,7 @@ public class CtrlFullSyncApiCallHandler
                 }
             }
         }
+        ctrlTransactionHelper.commit();
 
         // we need to send all snaps, since the stlt might need them for e.g. incremental backup shipping
         snapshots.addAll(satelliteNode.getSnapshots());
