@@ -447,6 +447,10 @@ public class JsonGenTypes
         public @Nullable WritecacheResource writecache;
         public @Nullable CacheResource cache;
         public @Nullable BCacheResource bcache;
+        /**
+         * Reasons why this layer is ignored (omitted if empty)
+         */
+        public List<String> ignore_reasons = Collections.emptyList();
     }
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)

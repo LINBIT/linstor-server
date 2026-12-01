@@ -7483,6 +7483,11 @@ components:
           $ref: '#/components/schemas/CacheResource'
         bcache:
           $ref: '#/components/schemas/BCacheResource'
+        ignore_reasons:
+          type: array
+          items:
+            type: string
+          description: Reasons why this layer is ignored (omitted if empty)
     ResourceState:
       type: object
       properties:

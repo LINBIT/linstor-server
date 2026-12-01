@@ -81,6 +81,7 @@ import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.objects.VolumeDefinition;
 import com.linbit.linstor.core.objects.VolumeGroup;
+import com.linbit.linstor.layer.LayerIgnoreReason;
 import com.linbit.linstor.logging.ErrorReport;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
@@ -104,6 +105,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -506,6 +508,13 @@ public class Json
             .map(Json::apiToResourceLayer)
             .collect(Collectors.toList());
         resourceLayer.type = getLayerTypeString(rscLayerDataApi.getLayerKind());
+        Set<LayerIgnoreReason> ignoreReasons = rscLayerDataApi.getIgnoreReasons();
+        if (ignoreReasons != null && !ignoreReasons.isEmpty())
+        {
+            resourceLayer.ignore_reasons = ignoreReasons.stream()
+                .map(LayerIgnoreReason::name)
+                .collect(Collectors.toList());
+        }
         switch (rscLayerDataApi.getLayerKind())
         {
             case DRBD ->

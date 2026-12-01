@@ -10,6 +10,7 @@ All notable changes to Linstor OPENAPI(REST) will be documented in this file.
     queried nodes, `sort_by` supports nine fields with `sort_order` asc/desc, multiple `node` filters and an optional
     `module` filter
   - Added `open` to ResourceState
+  - Added `ignore_reasons` to ResourceLayer
   - Added `host_name` to ControllerVersion
   - Documented the `RESTORE_FROM_SNAPSHOT` Resource flag, set until a snapshot restore has finished on the satellite
   - Added the `CBT` flag (changed block tracking) to snapshot creation (`flags` of POST
