@@ -596,7 +596,7 @@ dependencies {
     testImplementation "com.cronutils:cron-utils:${cronVersion}"
 
     testImplementation 'com.google.inject.extensions:guice-testlib:7.0.0'
-    testImplementation 'io.projectreactor:reactor-test:3.8.+'
+    testImplementation 'io.projectreactor:reactor-test:3.9.+'
 }
 
 /////////////////////////// Start scripts ///////////////////////////
