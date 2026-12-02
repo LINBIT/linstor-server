@@ -31,9 +31,10 @@ import com.linbit.utils.PairNonNull;
 
 import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler.getRscDescriptionInline;
 
-import javax.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+
+import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.Iterator;

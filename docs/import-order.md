@@ -15,19 +15,19 @@ blank line between groups** and **alphabetical sorting within each group**:
 | # | Group                                   | Examples                                             |
 |---|-----------------------------------------|------------------------------------------------------|
 | 1 | `com.linbit.**` (own code)              | `com.linbit.linstor.core.objects.Resource`           |
-| 2 | `jakarta.**` and `javax.**` (one group) | `jakarta.inject.Inject`, `javax.net.ssl.SSLContext`  |
-| 3 | `java.**`                               | `java.util.List`                                     |
-| 4 | all other (3rd-party) imports           | `com.fasterxml...`, `org.slf4j...`, `reactor...`, `edu...` |
-| 5 | **all** `static` imports (single block) | `static com.linbit.locks.LockGuardFactory.LockObj.NODES_MAP`, `static org.junit.Assert.assertEquals` |
+| 2 | `jakarta.**`                            | `jakarta.inject.Inject`                              |
+| 3 | `javax.**`                              | `javax.net.ssl.SSLContext`                           |
+| 4 | `java.**`                               | `java.util.List`                                     |
+| 5 | all other (3rd-party) imports           | `com.fasterxml...`, `org.slf4j...`, `reactor...`, `edu...` |
+| 6 | **all** `static` imports (single block) | `static com.linbit.locks.LockGuardFactory.LockObj.NODES_MAP`, `static org.junit.Assert.assertEquals` |
 
 Notes:
 
 * **Own code first, JDK in the middle, third-party last.** This is the reverse of the
   Google/Android style but is what LINSTOR has always done.
-* **`jakarta`/`javax` come before `java`.** This is deliberate and non-alphabetical; treat
-  them as separate groups. `jakarta.**` and `javax.**` form a *single* group (sorted
-  alphabetically, so `jakarta.*` lines end up before `javax.*` lines); the Java EE APIs
-  moved from `javax` to `jakarta` and only a few JDK-shipped `javax.*` packages remain.
+* **`jakarta` and `javax` come before `java`.** This is deliberate and non-alphabetical.
+  `jakarta.**` and `javax.**` are two separate groups with a blank line between them,
+  because that is the only layout all supported IDEs can produce.
 * **Static imports form one block at the very bottom**, sorted alphabetically
   (`com.linbit` statics naturally sort first, then the rest). Do *not* interleave a
   group's static imports with its regular imports.
@@ -44,6 +44,7 @@ import com.linbit.locks.LockGuardFactory;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+
 import javax.net.ssl.SSLContext;
 
 import java.util.List;
@@ -60,22 +61,24 @@ import static com.linbit.locks.LockGuardFactory.LockObj.NODES_MAP;
 
 ## Enforcement (Checkstyle)
 
-The rule is enforced by a `CustomImportOrder` module in
+The rule is enforced by an `ImportOrder` module in
 [`config/checkstyle/checkstyle.xml`](../config/checkstyle/checkstyle.xml):
 
 ```xml
-<module name="CustomImportOrder">
-    <property name="customImportOrderRules"
-              value="SAME_PACKAGE(2)###SPECIAL_IMPORTS###STANDARD_JAVA_PACKAGE###THIRD_PARTY_PACKAGE###STATIC"/>
-    <property name="specialImportsRegExp" value="^(javax|jakarta)\."/>
-    <property name="standardPackageRegExp" value="^java\."/>
-    <property name="separateLineBetweenGroups" value="true"/>
-    <property name="sortImportsInGroupAlphabetically" value="true"/>
+<module name="ImportOrder">
+    <property name="severity" value="warning"/>
+    <property name="groups" value="/^com\.linbit\./,/^jakarta\./,/^javax\./,/^java\./,*"/>
+    <property name="ordered" value="true"/>
+    <property name="separated" value="true"/>
+    <property name="option" value="bottom"/>
+    <property name="sortStaticImportsAlphabetically" value="true"/>
 </module>
 ```
 
-`SAME_PACKAGE(2)` maps to `com.linbit` because **every** source package lives under
-`com.linbit.*`. Checkstyle runs on the *main* source sets only
+`groups` lists the non-static groups in their order; the entries in slashes are regular
+expressions and `*` is the bucket for everything else. `separated` requires a blank line
+between two groups and forbids one within a group. `option="bottom"` puts all static
+imports into one block after the last group. Checkstyle runs on the *main* source sets only
 (`checkstyleTest.enabled = false` in `build.gradle`), so test sources are not blocked
 by this rule - but please follow it there too.
 
@@ -108,6 +111,7 @@ Alternatively please follow the rest of this section:
    import com.linbit.**
    <blank line>
    import jakarta.**
+   <blank line>
    import javax.**
    <blank line>
    import java.**
@@ -137,9 +141,9 @@ Alternatively please follow the rest of this section:
 > Note: in the `.importorder` file the empty entry (`4=`) is the "all other imports"
 > catch-all, so third-party imports (`org.*`, `reactor.*`, `com.fasterxml.*`, ...) land
 > in position 4; the `5=\#` entry is the "all other static imports" catch-all placed
-> last. Eclipse cannot merge `jakarta` and `javax` into one group and inserts a blank
-> line between them; Checkstyle reports that as an import-order warning in the few files
-> that import both - remove the blank line by hand there. Eclipse's static-import placement is the least flexible of the three IDEs -
+> last. Eclipse always inserts a blank line between two groups and cannot be told to
+> omit it; that is why `jakarta` and `javax` are two separate groups in the rule.
+> Eclipse's static-import placement is the least flexible of the three IDEs -
 > after configuring, organize imports on a sample file and confirm the static block
 > ends up at the bottom.
 
