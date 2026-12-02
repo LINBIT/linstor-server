@@ -490,7 +490,10 @@ public class DbK8sCrd implements ControllerK8sCrdDatabase
     @Override
     public K8sResourceClient<?> getCachingClient(Class<? extends LinstorCrd<? extends LinstorSpec<?, ?>>> clazz)
     {
-        return k8sCachingClient.computeIfAbsent(clazz, c -> new K8sCachingClient<>(k8sClient.resources(c)));
+        return k8sCachingClient.computeIfAbsent(
+            clazz,
+            c -> new K8sCachingClient<>(errorReporter, k8sClient.resources(c))
+        );
     }
 
     @Override

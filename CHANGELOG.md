@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its bitmap, and could end in a split brain while a Primary was writing
 - Controller: The peer slot check for a new resource counts the copies of a shared storage pool resource as one peer,
   as they share one DRBD node ID
+- Controller (K8s CRD): A create that returns AlreadyExists for an object missing from the local cache now adopts
+  the existing object, instead of failing every later write of that key until the controller restarts
 
 ## [1.36.0-beta.1] - 2026-11-16
 
