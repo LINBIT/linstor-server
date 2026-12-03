@@ -21,11 +21,21 @@ import jakarta.inject.Singleton;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import reactor.core.Disposable;
+import reactor.core.scheduler.Scheduler;
 
 /**
  * Publishes DRBD events as LinStor events.
+ *
+ * <p>A resource is only reported as open once a device of it stayed open for {@link #OPEN_REPORT_DELAY_MS}: short
+ * opens (udev probes, LVM scans, a backup tool that opens the device once per extent) do not keep a resource from being
+ * taken down, but reporting each of them floods the controller with resource state events, which then acts on an
+ * outdated state until it has worked them off. That a device was closed is reported right away.</p>
  */
 @Singleton
 public class DrbdEventPublisher implements SystemService, ResourceObserver
@@ -35,12 +45,24 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
     private static final String SERVICE_INFO = "DrbdEventPublisher";
     private static final AtomicInteger INSTANCE_COUNT = new AtomicInteger(0);
 
+    /** How long a device has to stay open until its resource is reported as open */
+    static final long OPEN_REPORT_DELAY_MS = 250;
+
     private final DrbdEventService drbdEventService;
+    private final DrbdStateTracker drbdStateTracker;
+    private final Scheduler scheduler;
     private final ResourceStateEvent resourceStateEvent;
     private final VolumeDiskStateEvent volumeDiskStateEvent;
     private final ReplicationStateEvent replicationStateEvent;
     private final DonePercentageEvent donePercentageEvent;
     private final ConnectionStateEvent connectionStateEvent;
+
+    /**
+     * What is reported about the open devices of the DRBD resources, by resource name. Also the lock that serializes
+     * the resource state events: a deferred report runs on another thread than the DRBD events and must neither
+     * overtake a newer state nor be overtaken by it.
+     */
+    private final Map<String, OpenReport> openReports = new HashMap<>();
 
     private ServiceName instanceName;
     private boolean started = false;
@@ -60,6 +82,8 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
     @Inject
     public DrbdEventPublisher(
         DrbdEventService drbdEventServiceRef,
+        DrbdStateTracker drbdStateTrackerRef,
+        Scheduler schedulerRef,
         ResourceStateEvent resourceStateEventRef,
         VolumeDiskStateEvent volumeDiskStateEventRef,
         ReplicationStateEvent replicationStateEventRef,
@@ -68,6 +92,8 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
     )
     {
         drbdEventService = drbdEventServiceRef;
+        drbdStateTracker = drbdStateTrackerRef;
+        scheduler = schedulerRef;
         resourceStateEvent = resourceStateEventRef;
         volumeDiskStateEvent = volumeDiskStateEventRef;
         replicationStateEvent = replicationStateEventRef;
@@ -171,13 +197,30 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
     {
         if (resource.isKnownByLinstor())
         {
-            triggerResourceStateEvent(resource);
+            synchronized (openReports)
+            {
+                @Nullable Boolean reportedOpen = getOpenReport(resource).reportedOpen;
+                // an open that is not reported yet stays deferred, and a short open was never reported
+                if (!Objects.equals(reportedOpen, updateOpenReport(resource)))
+                {
+                    triggerResourceStateEvent(resource);
+                }
+            }
         }
     }
 
     @Override
     public void resourceDestroyed(DrbdResource resource)
     {
+        synchronized (openReports)
+        {
+            @Nullable OpenReport report = openReports.get(resource.getNameString());
+            if (report != null && isSame(report.resource, resource))
+            {
+                report.cancelDeferred();
+                openReports.remove(resource.getNameString());
+            }
+        }
         if (resource.isKnownByLinstor() && !resource.isDestroyEventSuppressed())
         {
             resourceStateEvent.get().closeStream(ObjectIdentifier.resourceDefinition(resource.getResName()));
@@ -283,19 +326,95 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
 
     private void triggerResourceStateEvent(DrbdResource resource)
     {
-        ResourceState rscState = determineResourceState(resource);
-        boolean triggerEvent = true;
-        if (Boolean.TRUE.equals(rscState.getInUse()))
+        synchronized (openReports)
         {
-            triggerEvent = !resource.suppressRscEventsWhenPrimary;
+            ResourceState rscState = determineResourceState(resource);
+            boolean triggerEvent = true;
+            if (Boolean.TRUE.equals(rscState.getInUse()))
+            {
+                triggerEvent = !resource.suppressRscEventsWhenPrimary;
+            }
+            if (triggerEvent)
+            {
+                resourceStateEvent.get()
+                    .triggerEvent(
+                        ObjectIdentifier.resourceDefinition(resource.getResName()),
+                        rscState
+                    );
+            }
         }
-        if (triggerEvent)
+    }
+
+    /**
+     * The open report of the given resource. A new DrbdResource instance of the same name (the DRBD state was
+     * reinitialized) starts over. The caller must hold the lock of {@link #openReports}.
+     */
+    private OpenReport getOpenReport(DrbdResource resource)
+    {
+        @Nullable OpenReport report = openReports.get(resource.getNameString());
+        if (report == null || !isSame(report.resource, resource))
         {
-            resourceStateEvent.get()
-                .triggerEvent(
-                    ObjectIdentifier.resourceDefinition(resource.getResName()),
-                    rscState
-                );
+            if (report != null)
+            {
+                report.cancelDeferred();
+            }
+            report = new OpenReport(resource);
+            openReports.put(resource.getNameString(), report);
+        }
+        return report;
+    }
+
+    /**
+     * Brings the open report of the given resource up to date with its devices: closed (or unknown) is reported right
+     * away, open only by {@link #reportOpenDeferred}, which is scheduled here if needed. The caller must hold the lock
+     * of {@link #openReports}.
+     *
+     * @return what is to be reported as the open state of the resource
+     */
+    private @Nullable Boolean updateOpenReport(DrbdResource resource)
+    {
+        OpenReport report = getOpenReport(resource);
+        @Nullable Boolean open = isAnyVolumeOpen(resource.getVolumesMap());
+        if (!Boolean.TRUE.equals(open))
+        {
+            report.cancelDeferred();
+            report.reportedOpen = open;
+        }
+        else
+        if (!Boolean.TRUE.equals(report.reportedOpen) && report.deferred == null)
+        {
+            /*
+             * Only the open state is reported deferred. The role is not: a resource that becomes Primary (in use) is
+             * still reported right away by roleChanged(), just with the open state that was reported last.
+             */
+            final long deferredId = report.deferredId;
+            report.deferred = scheduler.schedule(
+                () -> reportOpenDeferred(report, deferredId),
+                OPEN_REPORT_DELAY_MS,
+                TimeUnit.MILLISECONDS
+            );
+        }
+        return report.reportedOpen;
+    }
+
+    private void reportOpenDeferred(OpenReport report, long deferredId)
+    {
+        synchronized (openReports)
+        {
+            DrbdResource resource = report.resource;
+            // neither canceled while this waited for the lock, nor is the resource gone or replaced
+            if (report.deferred != null && report.deferredId == deferredId &&
+                openReports.get(resource.getNameString()) == report &&
+                isSame(drbdStateTracker.getResource(resource.getNameString()), resource))
+            {
+                report.deferred = null;
+                report.deferredId++;
+                if (resource.isKnownByLinstor() && Boolean.TRUE.equals(isAnyVolumeOpen(resource.getVolumesMap())))
+                {
+                    report.reportedOpen = true;
+                    triggerResourceStateEvent(resource);
+                }
+            }
         }
     }
 
@@ -341,7 +460,7 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
                 .allMatch(DiskState.UP_TO_DATE::equals),
             drbdResource.getPromotionScore(),
             drbdResource.mayPromote(),
-            isAnyVolumeOpen(volumesMap)
+            updateOpenReport(drbdResource)
         );
     }
 
@@ -441,6 +560,41 @@ public class DrbdEventPublisher implements SystemService, ResourceObserver
         }
         catch (InvalidNameException ignored)
         {
+        }
+    }
+
+    /**
+     * DrbdResource objects are compared by identity: the tracker gets new ones when the DRBD state is reinitialized.
+     */
+    @SuppressWarnings("ReferenceEquality")
+    private static boolean isSame(@Nullable DrbdResource resource, DrbdResource other)
+    {
+        return resource == other;
+    }
+
+    private static final class OpenReport
+    {
+        private final DrbdResource resource;
+        /** What was last reported as the open state of the resource */
+        private @Nullable Boolean reportedOpen;
+        /** The scheduled report that the resource is open */
+        private @Nullable Disposable deferred;
+        /** Tells a deferred report that was canceled while it waited for the lock that it is outdated */
+        private long deferredId;
+
+        private OpenReport(DrbdResource resourceRef)
+        {
+            resource = resourceRef;
+        }
+
+        private void cancelDeferred()
+        {
+            if (deferred != null)
+            {
+                deferred.dispose();
+                deferred = null;
+                deferredId++;
+            }
         }
     }
 }
