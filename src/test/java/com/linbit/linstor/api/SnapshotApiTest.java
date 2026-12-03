@@ -34,6 +34,9 @@ import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.SnapshotVolumeDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
+import com.linbit.linstor.event.ObjectIdentifier;
+import com.linbit.linstor.event.common.ResourceState;
+import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntCbtSessionOuterClass.MsgIntCbtSession;
@@ -57,6 +60,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
@@ -66,6 +72,7 @@ import org.mockito.Mockito;
 import org.mockito.stubbing.Answer;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.test.scheduler.VirtualTimeScheduler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -97,6 +104,8 @@ public class SnapshotApiTest extends ApiTestBase
     private Provider<CtrlCbtSessionApiCallHandler> cbtSessionApiCallHandlerProvider;
     @Inject
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
+    @Inject
+    private ResourceStateEvent resourceStateEvent;
 
     @Bind
     @Mock
@@ -567,6 +576,129 @@ public class SnapshotApiTest extends ApiTestBase
         // finishing can be retried, the snapshot stays protected until then
         assertThat(getCbtSessionMark()).isEqualTo("TestRsc_cbt_000000");
         assertThat(rscDfnMap.get(new ResourceName("TestRsc_cbt_000000"))).isNotNull();
+    }
+
+    @Test
+    public void cbtSessionFinishWaitsUntilDeviceIsReportedClosed() throws Exception
+    {
+        deployTestResource(DeviceProviderKind.LVM_THIN);
+        satelliteOnline();
+        evaluateTest(
+            new CreateSnapshotCall(ApiConsts.CREATED, ApiConsts.MODIFIED, ApiConsts.MODIFIED, ApiConsts.MODIFIED)
+                .setFlags(ApiConsts.FLAG_CBT)
+        );
+        ResourceName tmpRscName = deployCbtSessionRsc("TestRsc_cbt_000000");
+        // the integration closed the device, but the controller did not process that event of the satellite yet
+        reportCbtSessionDevice(tmpRscName, true);
+
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        CountDownLatch finished = subscribeCbtSessionFinish(error);
+        assertThat(finished.await(500, TimeUnit.MILLISECONDS))
+            .as("finishing must wait for the device to be reported as closed")
+            .isFalse();
+        assertThat(rscDfnMap.get(tmpRscName)).isNotNull();
+
+        reportCbtSessionDevice(tmpRscName, false);
+
+        assertThat(finished.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(error.get()).isNull();
+        assertThat(rscDfnMap.get(tmpRscName)).isNull();
+        assertThat(getCbtSessionMark()).isNull();
+    }
+
+    @Test
+    public void cbtSessionFinishFailsIfDeviceStaysOpen() throws Exception
+    {
+        deployTestResource(DeviceProviderKind.LVM_THIN);
+        satelliteOnline();
+        evaluateTest(
+            new CreateSnapshotCall(ApiConsts.CREATED, ApiConsts.MODIFIED, ApiConsts.MODIFIED, ApiConsts.MODIFIED)
+                .setFlags(ApiConsts.FLAG_CBT)
+        );
+        ResourceName tmpRscName = deployCbtSessionRsc("TestRsc_cbt_000000");
+        reportCbtSessionDevice(tmpRscName, true);
+
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        CountDownLatch finished = subscribeCbtSessionFinish(error);
+        assertThat(finished.await(500, TimeUnit.MILLISECONDS)).isFalse();
+
+        ((VirtualTimeScheduler) scheduler).advanceTimeBy(CtrlCbtSessionApiCallHandler.DEVICES_CLOSED_TIMEOUT);
+
+        assertThat(finished.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(error.get()).isInstanceOf(ApiRcException.class);
+        assertThat(((ApiRcException) error.get()).getApiCallRc())
+            .extracting(ApiCallRc.RcEntry::getReturnCode)
+            // as the resource definition deletion reports it
+            .contains(ApiConsts.MASK_RSC_DFN | ApiConsts.MASK_DEL | ApiConsts.FAIL_IN_USE);
+        // finishing can be retried
+        assertThat(getCbtSessionMark()).isEqualTo("TestRsc_cbt_000000");
+        assertThat(rscDfnMap.get(tmpRscName)).isNotNull();
+    }
+
+    /**
+     * Creates the temporary resource definition of a CBT session with a resource on the test node and marks the
+     * snapshot as read by that session.
+     */
+    private ResourceName deployCbtSessionRsc(String tmpRscNameRef) throws Exception
+    {
+        createRscDfnWithVlmDfn(tmpRscNameRef);
+
+        enterScope();
+        Map<String, String> rscProps = new TreeMap<>();
+        rscProps.put(ApiConsts.KEY_STOR_POOL_NAME, TEST_SP_NAME);
+        ctrlRscCrtApiHelper.createResourceDb(
+            TEST_NODE_NAME,
+            tmpRscNameRef,
+            0L,
+            rscProps,
+            Collections.emptyList(),
+            null,
+            null,
+            null,
+            null,
+            Collections.emptyList(),
+            Resource.DiskfulBy.USER,
+            false
+        );
+        leaveScope();
+
+        openCbtSession(tmpRscNameRef);
+        stubCbtSessionClose();
+        return new ResourceName(tmpRscNameRef);
+    }
+
+    /**
+     * Lets the test node report whether the device of the given (Secondary) resource is open, as the
+     * ResourceStateEventHandler processes it.
+     */
+    private void reportCbtSessionDevice(ResourceName rscName, boolean open)
+    {
+        satelliteState.setOnResource(rscName, SatelliteResourceState::setInUse, Boolean.FALSE);
+        satelliteState.setOnResource(rscName, SatelliteResourceState::setOpen, open);
+        resourceStateEvent.get().triggerEvent(
+            ObjectIdentifier.resource(testNodeName, rscName),
+            new ResourceState(true, Collections.emptyMap(), false, true, null, null, open)
+        );
+    }
+
+    private CountDownLatch subscribeCbtSessionFinish(AtomicReference<Throwable> errorRef)
+    {
+        CountDownLatch finished = new CountDownLatch(1);
+        cbtSessionApiCallHandlerProvider.get()
+            .finishSession(TEST_RSC_NAME, TEST_SNAP_NAME)
+            .contextWrite(contextWrite())
+            .subscribe(
+                ignored ->
+                {
+                },
+                exc ->
+                {
+                    errorRef.set(exc);
+                    finished.countDown();
+                },
+                finished::countDown
+            );
+        return finished;
     }
 
     /**

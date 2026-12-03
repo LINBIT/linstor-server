@@ -23,6 +23,10 @@ import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.dbdrivers.DatabaseException;
+import com.linbit.linstor.event.EventWaiter;
+import com.linbit.linstor.event.ObjectIdentifier;
+import com.linbit.linstor.event.common.ResourceState;
+import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
@@ -45,6 +49,7 @@ import jakarta.inject.Singleton;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -54,6 +59,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import com.google.protobuf.Message;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
 
 /**
  * CBT sessions: a backup integration reads a CBT snapshot ({@link SnapshotDefinition.Flags#CBT}) through a session.
@@ -85,7 +91,8 @@ import reactor.core.publisher.Mono;
  *     snapshot in between (restart or reconnect, it closes all sessions with its full sync), it reopens it.</li>
  *   <li>{@link #finishSession}: sends the close request to all nodes holding the snapshot, deletes the temporary
  *     resource definition and removes the session mark from the snapshot definition. If the deletion fails, the mark
- *     stays, so that finishing can be retried.</li>
+ *     stays, so that finishing can be retried. A device of the session that is still open fails the deletion; one
+ *     that was closed right before gets the time to be reported as closed ({@code waitForClosedDevices}).</li>
  * </ol>
  *
  * <p>State, all in {@link InternalApiConsts#NAMESPC_INTERNAL_CBT}:</p>
@@ -116,6 +123,8 @@ public class CtrlCbtSessionApiCallHandler
     /** 6 hex digits of random suffix */
     private static final int TMP_RSC_SUFFIX_BOUND = 0x1000000;
     private static final long KIB = 1024;
+    /** How long finishing a session waits for its devices to be reported as closed */
+    public static final Duration DEVICES_CLOSED_TIMEOUT = Duration.ofSeconds(10);
     private static final String VAL_DRBD_QUORUM_OFF = "off";
 
     /** namespaces of the source's properties that would make LINSTOR act on the temporary resource on its own */
@@ -137,6 +146,9 @@ public class CtrlCbtSessionApiCallHandler
     private final CtrlSnapshotRestoreApiCallHandler ctrlSnapshotRestoreApiCallHandler;
     private final CtrlRscCrtApiCallHandler ctrlRscCrtApiCallHandler;
     private final CtrlRscDfnDeleteApiCallHandler ctrlRscDfnDeleteApiCallHandler;
+    private final EventWaiter eventWaiter;
+    private final ResourceStateEvent resourceStateEvent;
+    private final Scheduler scheduler;
 
     @Inject
     public CtrlCbtSessionApiCallHandler(
@@ -150,7 +162,10 @@ public class CtrlCbtSessionApiCallHandler
         CtrlSnapshotRestoreVlmDfnApiCallHandler ctrlSnapshotRestoreVlmDfnApiCallHandlerRef,
         CtrlSnapshotRestoreApiCallHandler ctrlSnapshotRestoreApiCallHandlerRef,
         CtrlRscCrtApiCallHandler ctrlRscCrtApiCallHandlerRef,
-        CtrlRscDfnDeleteApiCallHandler ctrlRscDfnDeleteApiCallHandlerRef
+        CtrlRscDfnDeleteApiCallHandler ctrlRscDfnDeleteApiCallHandlerRef,
+        EventWaiter eventWaiterRef,
+        ResourceStateEvent resourceStateEventRef,
+        Scheduler schedulerRef
     )
     {
         errorReporter = errorReporterRef;
@@ -164,6 +179,9 @@ public class CtrlCbtSessionApiCallHandler
         ctrlSnapshotRestoreApiCallHandler = ctrlSnapshotRestoreApiCallHandlerRef;
         ctrlRscCrtApiCallHandler = ctrlRscCrtApiCallHandlerRef;
         ctrlRscDfnDeleteApiCallHandler = ctrlRscDfnDeleteApiCallHandlerRef;
+        eventWaiter = eventWaiterRef;
+        resourceStateEvent = resourceStateEventRef;
+        scheduler = schedulerRef;
     }
 
     /**
@@ -564,10 +582,62 @@ public class CtrlCbtSessionApiCallHandler
             if (ctrlApiDataLoader.loadRscDfnOrNull(tmpRscNameStr) != null)
             {
                 // reports its failures as error entries
-                flux = flux.concatWith(ctrlRscDfnDeleteApiCallHandler.deleteResourceDefinition(tmpRscNameStr));
+                flux = flux
+                    .concatWith(waitForClosedDevices(tmpRscNameStr))
+                    .concatWith(ctrlRscDfnDeleteApiCallHandler.deleteResourceDefinition(tmpRscNameStr));
             }
         }
         return flux;
+    }
+
+    /**
+     * Completes as soon as no resource of the temporary resource definition is reported as in use or open, at the
+     * latest after {@link #DEVICES_CLOSED_TIMEOUT}. The satellites report that a device was closed with a short delay
+     * (longer if the controller has a lot of events to work off): an integration that closes the device and finishes
+     * the session right away must not be told that the device is still in use. Whether a device really stayed open is
+     * left to the deletion to check and to report.
+     */
+    private Flux<ApiCallRc> waitForClosedDevices(String tmpRscNameStr)
+    {
+        return scopeRunner.fluxInTransactionlessScope(
+            "Wait for closed CBT session devices",
+            lockGuardFactory.createDeferred().read(LockObj.NODES_MAP, LockObj.RSC_DFN_MAP).build(),
+            () ->
+            {
+                List<Mono<ResourceState>> closedMonos = new ArrayList<>();
+                @Nullable ResourceDefinition tmpRscDfn = ctrlApiDataLoader.loadRscDfnOrNull(tmpRscNameStr);
+                if (tmpRscDfn != null)
+                {
+                    Iterator<Resource> rscIt = tmpRscDfn.iterateResource();
+                    while (rscIt.hasNext())
+                    {
+                        Resource rsc = rscIt.next();
+                        if (tmpRscDfn.anyResourceInUseOrOpen(rsc::equals).isPresent())
+                        {
+                            closedMonos.add(
+                                eventWaiter
+                                    .waitForStream(
+                                        resourceStateEvent.get(),
+                                        ObjectIdentifier.resource(rsc.getNode().getName(), tmpRscDfn.getName())
+                                    )
+                                    .filter(CtrlCbtSessionApiCallHandler::isClosed)
+                                    .next()
+                            );
+                        }
+                    }
+                }
+                return Mono.when(closedMonos)
+                    .timeout(DEVICES_CLOSED_TIMEOUT, scheduler)
+                    // also if the satellite went offline: the deletion decides what that means
+                    .onErrorResume(ignored -> Mono.empty())
+                    .thenMany(Flux.<ApiCallRc>empty());
+            }
+        );
+    }
+
+    private static boolean isClosed(ResourceState rscState)
+    {
+        return !Boolean.TRUE.equals(rscState.getInUse()) && !Boolean.TRUE.equals(rscState.getOpen());
     }
 
     private Flux<ApiCallRc> closeSnapshot(NodeName nodeName, ResourceName rscName, SnapshotName snapName)

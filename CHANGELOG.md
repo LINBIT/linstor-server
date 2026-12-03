@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Satellite: Starting a CBT session on a node without the snapshot no longer fails with `Wrong medium type`
 - Satellite: DRBD devices that are open for less than 250 ms are no longer reported as open, as many short opens
   flooded the controller with resource state events
+- Controller: Finishing a CBT session right after closing its device no longer fails with `still in use`
 - Satellite: Delete cached entries of extFiles <-> rscDfn mapping to prevent future devMgr cycles to recheck entries
   that were already deleted / undeployed previously
 - Satellite: Undeploying a file at a non-whitelisted path no longer deletes the file if it exists but fails instead
