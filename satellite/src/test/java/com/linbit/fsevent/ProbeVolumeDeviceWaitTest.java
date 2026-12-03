@@ -104,14 +104,24 @@ public class ProbeVolumeDeviceWaitTest
         provider = new ProbeProvider(new AbsStorageProviderInit(
             reporter, null, null, null, null, null, null, null, null, watch, null, null, null, ctrlPeerConnector
         ));
-        blockSizes = mockStatic(BlockSizeInfo.class);
-        blockSizes.when(() -> BlockSizeInfo.getPhysicalBlockSize(device)).thenAnswer(invocation ->
+        blockSizes = mockBlockSizes();
+    }
+
+    /**
+     * Static mocks only apply to the thread creating them; every thread probing has to create its own.
+     */
+    private MockedStatic<BlockSizeInfo> mockBlockSizes()
+    {
+        MockedStatic<BlockSizeInfo> mocked = mockStatic(BlockSizeInfo.class);
+        mocked.when(() -> BlockSizeInfo.getQueueDir(device)).thenReturn(device.resolveSibling("queue"));
+        mocked.when(() -> BlockSizeInfo.getPhysicalBlockSize(device)).thenAnswer(invocation ->
         {
             assertTrue("Probe must still exist while its properties are read", Files.exists(link));
             return 4096L;
         });
-        blockSizes.when(() -> BlockSizeInfo.getOptimalIoSize(device)).thenReturn(33554432L);
-        blockSizes.when(() -> BlockSizeInfo.getDiscardGranularity(device)).thenReturn(16384L);
+        mocked.when(() -> BlockSizeInfo.getOptimalIoSize(device)).thenReturn(33554432L);
+        mocked.when(() -> BlockSizeInfo.getDiscardGranularity(device)).thenReturn(16384L);
+        return mocked;
     }
 
     @After
@@ -206,6 +216,19 @@ public class ProbeVolumeDeviceWaitTest
     {
         Files.createSymbolicLink(link, device);
         doReturn(List.of(volume(link.resolveSibling("missing")), volume(link))).when(pool).getVolumes();
+        assertPublished(probe());
+        assertEquals(0, provider.createCalls);
+        assertEquals(0, provider.deleteCalls);
+    }
+
+    @Test
+    public void firstDeviceNotFoundInSysfsDoesNotPublishDefaults() throws Exception
+    {
+        // e.g. LVM's own /dev/mapper node in a container without udev, whose name is not a kernel device name
+        Path unknownDevice = directory.newFile("vg-lv").toPath();
+        blockSizes.when(() -> BlockSizeInfo.getQueueDir(unknownDevice)).thenThrow(new IOException("not in sysfs"));
+        Files.createSymbolicLink(link, device);
+        doReturn(List.of(volume(unknownDevice), volume(link))).when(pool).getVolumes();
         assertPublished(probe());
         assertEquals(0, provider.createCalls);
         assertEquals(0, provider.deleteCalls);
@@ -346,9 +369,12 @@ public class ProbeVolumeDeviceWaitTest
         CountDownLatch start = new CountDownLatch(1);
         Callable<LocalPropsChangePojo> call = () ->
         {
-            ready.countDown();
-            start.await();
-            return probe();
+            try (MockedStatic<BlockSizeInfo> threadBlockSizes = mockBlockSizes())
+            {
+                ready.countDown();
+                start.await();
+                return probe();
+            }
         };
         try
         {

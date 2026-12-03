@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The resource file in the ErrorReport of a failed `drbdadm adjust` no longer shows the DRBD shared secret
+- Satellite: storage pool block device info (`minIoSize`, `optIoSize`, `discardGranularity`) is read by device
+  number when the device's file name is not a kernel device name, e.g. LVM's own `/dev/mapper` nodes in a
+  container without udev, and is no longer overwritten with defaults (512/0/0) when the device cannot be found in
+  sysfs
 - A failed request that had set new properties no longer leaves an empty node connection behind until restart
 - REST: a clone request with an invalid JSON body is now answered with an error instead of not at all
 - Log ids now stay the same for a whole request, also after satellite answers, instead of being reused by later
