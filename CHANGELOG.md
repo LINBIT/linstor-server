@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Satellite: Find block devices by device number when their names are absent from sysfs, fixing storage pool I/O
+  sizes in containers without udev; skip unknown devices instead of publishing defaults (GitHub #593)
+
 ## [1.36.0-rc.1] - 2026-12-15
 
 ### Added

@@ -18,6 +18,7 @@ import com.linbit.linstor.layer.drbd.DrbdInvalidateUtils;
 import com.linbit.linstor.layer.storage.AbsStorageProvider.AbsStorageProviderInit;
 import com.linbit.linstor.layer.storage.WipeHandler;
 import com.linbit.linstor.layer.storage.lvm.utils.LvmUtils;
+import com.linbit.linstor.layer.storage.utils.BlockSizeInfo;
 import com.linbit.linstor.propscon.ReadOnlyPropsImpl;
 import com.linbit.linstor.security.GenericDbBase;
 import com.linbit.linstor.storage.StorageConstants;
@@ -26,11 +27,13 @@ import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -59,6 +62,9 @@ public class LvmProviderBlockDeviceInfoTest extends GenericDbBase
     private static final String PV_DEV = "/dev/vdz1";
     private static final String PROBE_VLM_SIZE = "1024k";
     private static final long VLM_SIZE_IN_KIB = 4096L;
+    private static final long PROBE_PHY_BLK_SIZE = 4096L;
+    private static final long PROBE_OPT_IO_SIZE = 65536L;
+    private static final long PROBE_DISC_GRAN = 16384L;
 
     private TestExtCmd extCmd;
     private AbsStorageProviderInit providerInit;
@@ -154,15 +160,38 @@ public class LvmProviderBlockDeviceInfoTest extends GenericDbBase
             }
         };
         StorPool storPool = createStorPool(DeviceProviderKind.LVM_THIN);
+        LocalPropsChangePojo propsChange = new LocalPropsChangePojo();
 
         expect(pvDisplayCommand(), "  " + PV_DEV + "\n");
         String lvmConfig = LvmUtils.getLvmFilterByPhysicalVolumes(PV_DEV);
         expect(lvCreateThinProbeCommand(lvmConfig), "");
         expect(lvRemoveThinProbeCommand(lvmConfig), "");
 
-        lvmThinProvider.updateBlockDeviceInfo(storPool, new LocalPropsChangePojo());
+        // The file is not a block device: without the mock it is not found in sysfs, and the probe is repeated and
+        // finally given up without publishing anything, while the expected commands are still called.
+        try (MockedStatic<BlockSizeInfo> blockSizeInfo = Mockito.mockStatic(BlockSizeInfo.class))
+        {
+            blockSizeInfo.when(() -> BlockSizeInfo.getQueueDir(probeDevice))
+                .thenReturn(probeDevice.resolveSibling("queue"));
+            blockSizeInfo.when(() -> BlockSizeInfo.getPhysicalBlockSize(probeDevice)).thenReturn(PROBE_PHY_BLK_SIZE);
+            blockSizeInfo.when(() -> BlockSizeInfo.getOptimalIoSize(probeDevice)).thenReturn(PROBE_OPT_IO_SIZE);
+            blockSizeInfo.when(() -> BlockSizeInfo.getDiscardGranularity(probeDevice)).thenReturn(PROBE_DISC_GRAN);
+
+            lvmThinProvider.updateBlockDeviceInfo(storPool, propsChange);
+
+            // looked up exactly once, i.e. the first probe volume was sufficient
+            blockSizeInfo.verify(() -> BlockSizeInfo.getQueueDir(probeDevice));
+        }
 
         assertThat(extCmd.getUncalledCommands()).isEmpty();
+        assertThat(propsChange.changedStorPoolProps).containsOnlyKeys(storPool.getName());
+        assertThat(propsChange.changedStorPoolProps.get(storPool.getName())).containsExactlyInAnyOrderEntriesOf(
+            Map.of(
+                internalProp(StorageConstants.BLK_DEV_MIN_IO_SIZE), Long.toString(PROBE_PHY_BLK_SIZE),
+                internalProp(StorageConstants.BLK_DEV_OPT_IO_SIZE), Long.toString(PROBE_OPT_IO_SIZE),
+                internalProp(StorageConstants.BLK_DEV_DISC_GRAN), Long.toString(PROBE_DISC_GRAN)
+            )
+        );
     }
 
     @Test
@@ -222,6 +251,11 @@ public class LvmProviderBlockDeviceInfoTest extends GenericDbBase
             );
         }
         return storPool;
+    }
+
+    private static String internalProp(String key)
+    {
+        return StorageConstants.NAMESPACE_INTERNAL + '/' + key;
     }
 
     private void expect(String[] argv, String stdOut)
