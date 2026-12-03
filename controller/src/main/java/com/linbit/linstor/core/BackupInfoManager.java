@@ -212,6 +212,30 @@ public class BackupInfoManager
     }
 
     /**
+     * Removes the restore-mark of the given rscDfn if no restore into it is registered anymore.
+     * <p>
+     * {@link #addAllRestoreEntries} registers the snapshots of a restore in the abortRestoreMap together with the
+     * restore-mark of the rscDfn, and only {@link #removeAllRestoreEntries} removes that abortRestoreMap entry again,
+     * together with the restore-mark. A restore-mark without abortRestoreMap entry is therefore left over from a
+     * cleanup whose transaction was rolled back (only the restoreMap is transactional), and nothing is restoring into
+     * the rscDfn anymore.
+     *
+     * @return true if the restore-mark was stale and got removed
+     */
+    public boolean restoreRemoveStaleEntry(ResourceDefinition rscDfn)
+    {
+        synchronized (restoreSyncObj)
+        {
+            boolean stale = restoreMap.containsKey(rscDfn) && !abortRestoreMap.containsKey(rscDfn.getName());
+            if (stale)
+            {
+                restoreRemoveEntry(rscDfn);
+            }
+            return stale;
+        }
+    }
+
+    /**
      * check if a certain backup is currently being restored
      */
     public boolean restoreContainsMetaFile(String metaName)

@@ -1235,12 +1235,22 @@ public class CtrlBackupRestoreApiCallHandler
             }
             else if (backupInfoMgr.restoreContainsRscDfn(rscDfn))
             {
-                throw new ApiRcException(
-                    ApiCallRcImpl.simpleEntry(
-                        ApiConsts.FAIL_IN_USE | ApiConsts.MASK_BACKUP,
-                        "A backup is currently being restored to resource definition " + targetRscName + "."
-                    )
-                );
+                if (backupInfoMgr.restoreRemoveStaleEntry(rscDfn))
+                {
+                    errorReporter.logWarning(
+                        "Released the stale restore lock of resource definition %s, no backup is being restored to it",
+                        targetRscName
+                    );
+                }
+                else
+                {
+                    throw new ApiRcException(
+                        ApiCallRcImpl.simpleEntry(
+                            ApiConsts.FAIL_IN_USE | ApiConsts.MASK_BACKUP,
+                            "A backup is currently being restored to resource definition " + targetRscName + "."
+                        )
+                    );
+                }
             }
             if (resetData)
             {
