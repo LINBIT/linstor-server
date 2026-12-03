@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: A resource in a shared storage pool is no longer deactivated or moved away while its node is offline
 - Controller: Activating a resource now waits until DRBD is connected, so a client that opens the device right after
   make-available no longer gets "Read-only file system"
+- Controller: A backup restore or receive that fails while creating the snapshot on the target no longer leaves the
+  resource definition locked ("A backup is currently being restored ...") until the controller is restarted
 
 ## [1.36.0-beta.1] - 2026-11-16
 

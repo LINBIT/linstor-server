@@ -847,6 +847,9 @@ public class CtrlBackupRestoreApiCallHandler
                 )
             );
         }
+        // the restoreMap is a TransactionMap. Without a commit the end of this scope rolls the removal back and
+        // the rscDfn stays locked as restore target until the controller is restarted
+        ctrlTransactionHelper.commit();
 
         return flux.concatWith(Flux.error(throwableRef));
     }
