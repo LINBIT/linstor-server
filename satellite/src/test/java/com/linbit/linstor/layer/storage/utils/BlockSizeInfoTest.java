@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -11,11 +13,13 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Tests the sysfs lookup of {@link BlockSizeInfo} against a fake sysfs tree, mimicking the kernel's layout:
- * <code>/sys/class/block/&lt;dev&gt;</code> symlinks into <code>/sys/devices/...</code>, where only whole disks
- * have a <code>queue</code> directory and partitions are subdirectories of their disk.
+ * <code>/sys/class/block/&lt;dev&gt;</code> and <code>/sys/dev/block/&lt;major&gt;:&lt;minor&gt;</code>
+ * symlink into <code>/sys/devices/...</code>, where only whole disks have a <code>queue</code> directory and
+ * partitions are subdirectories of their disk.
  */
 public class BlockSizeInfoTest
 {
@@ -27,7 +31,9 @@ public class BlockSizeInfoTest
     public final TemporaryFolder tmp = new TemporaryFolder();
 
     private Path sysClassBlock;
+    private Path sysDevBlock;
     private Path devDir;
+    private final Map<Path, String> devNumbers = new HashMap<>();
 
     @Before
     public void setUp() throws IOException
@@ -35,6 +41,7 @@ public class BlockSizeInfoTest
         Path root = tmp.getRoot().toPath();
         Path devices = Files.createDirectories(root.resolve("sys/devices"));
         sysClassBlock = Files.createDirectories(root.resolve("sys/class/block"));
+        sysDevBlock = Files.createDirectories(root.resolve("sys/dev/block"));
         devDir = Files.createDirectories(root.resolve("dev"));
 
         Path vdc = devices.resolve("pci0/virtio2/block/vdc");
@@ -53,6 +60,18 @@ public class BlockSizeInfoTest
         // a device without queue directory that is not a partition must not borrow its parent's queue
         Files.createDirectories(vdc.resolve("holder"));
         addBlockDevice("holder", vdc.resolve("holder"));
+
+        // Device-mapper device whose node in /dev/mapper is a plain device node, not a symlink to ../dm-N, as LVM
+        // creates it when udev does not manage /dev (e.g. in a container). Its name is not an entry of
+        // /sys/class/block, only its device number leads to its sysfs directory.
+        Path dm5 = devices.resolve("virtual/block/dm-5");
+        writeFile(dm5.resolve("queue/" + PHY_BLK_SIZE), "4096\n");
+        writeFile(dm5.resolve("queue/" + DISC_GRAN), "65536\n");
+        Files.createSymbolicLink(sysDevBlock.resolve("252:5"), sysDevBlock.relativize(dm5));
+        Files.createDirectories(devDir.resolve("mapper"));
+        Path mapperNode = Files.createFile(devDir.resolve("mapper/vg-lv5"));
+        devNumbers.put(mapperNode, "252:5");
+        Files.createSymbolicLink(devDir.resolve("vg/lv5"), devDir.resolve("mapper/vg-lv5"));
     }
 
     private void addBlockDevice(String name, Path sysDevDir) throws IOException
@@ -67,9 +86,33 @@ public class BlockSizeInfoTest
         Files.writeString(path, content, StandardCharsets.UTF_8);
     }
 
+    private String devNumber(Path device) throws IOException
+    {
+        String number = devNumbers.get(device);
+        if (number == null)
+        {
+            throw new IOException("not a block device: " + device);
+        }
+        return number;
+    }
+
     private long getSize(String devPath, String queueId)
     {
-        return BlockSizeInfo.getSize(sysClassBlock, devDir.resolve(devPath), queueId, DFLT, 0, Long.MAX_VALUE);
+        return BlockSizeInfo.getSize(
+            sysClassBlock,
+            sysDevBlock,
+            this::devNumber,
+            devDir.resolve(devPath),
+            queueId,
+            DFLT,
+            0,
+            Long.MAX_VALUE
+        );
+    }
+
+    private Path getQueueDir(String devPath) throws IOException
+    {
+        return BlockSizeInfo.getQueueDir(sysClassBlock, sysDevBlock, this::devNumber, devDir.resolve(devPath));
     }
 
     @Test
@@ -90,6 +133,19 @@ public class BlockSizeInfoTest
     public void symlinkedDevice()
     {
         assertEquals(65536, getSize("vg/lv", DISC_GRAN));
+    }
+
+    @Test
+    public void deviceNodeNotNamedInSysClassBlock()
+    {
+        assertEquals(4096, getSize("mapper/vg-lv5", PHY_BLK_SIZE));
+        assertEquals(65536, getSize("mapper/vg-lv5", DISC_GRAN));
+    }
+
+    @Test
+    public void symlinkToDeviceNodeNotNamedInSysClassBlock()
+    {
+        assertEquals(4096, getSize("vg/lv5", PHY_BLK_SIZE));
     }
 
     @Test
@@ -114,6 +170,46 @@ public class BlockSizeInfoTest
     @Test
     public void valueIsBounded()
     {
-        assertEquals(1024, BlockSizeInfo.getSize(sysClassBlock, devDir.resolve("vdc"), PHY_BLK_SIZE, DFLT, 0, 1024));
+        assertEquals(
+            1024,
+            BlockSizeInfo.getSize(
+                sysClassBlock,
+                sysDevBlock,
+                this::devNumber,
+                devDir.resolve("vdc"),
+                PHY_BLK_SIZE,
+                DFLT,
+                0,
+                1024
+            )
+        );
+    }
+
+    @Test
+    public void queueDirOfResolvableDevices() throws IOException
+    {
+        assertEquals(sysClassBlock.resolve("vdc").toRealPath().resolve("queue"), getQueueDir("vdc"));
+        assertEquals(sysClassBlock.resolve("vdc").toRealPath().resolve("queue"), getQueueDir("vdc1"));
+        assertEquals(sysDevBlock.resolve("252:5").toRealPath().resolve("queue"), getQueueDir("vg/lv5"));
+    }
+
+    @Test
+    public void queueDirOfUnknownDeviceThrows() throws IOException
+    {
+        Files.createFile(devDir.resolve("nosuchdev"));
+        assertThrows(IOException.class, () -> getQueueDir("nosuchdev"));
+    }
+
+    @Test
+    public void queueDirOfDeviceWithoutQueueThrows()
+    {
+        assertThrows(IOException.class, () -> getQueueDir("holder"));
+    }
+
+    @Test
+    public void devNumberOfRegularFileThrows() throws IOException
+    {
+        Path file = Files.createFile(devDir.resolve("regular"));
+        assertThrows(IOException.class, () -> BlockSizeInfo.getDevNumber(file));
     }
 }

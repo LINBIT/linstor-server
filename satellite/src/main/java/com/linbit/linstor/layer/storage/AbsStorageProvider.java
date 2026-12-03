@@ -2021,6 +2021,13 @@ public abstract class AbsStorageProvider<
                 "updateBlockDeviceInfo: Block device path is \"%s\"",
                 blockDevicePath.toString()
             );
+            // Throws if the device cannot be found in sysfs: every value read below would then be a default that
+            // must not replace the storage pool's properties. The caller tries the next device instead.
+            final Path queueDir = BlockSizeInfo.getQueueDir(blockDevicePath);
+            errorReporter.logDebug(
+                "updateBlockDeviceInfo: Queue directory is \"%s\"",
+                queueDir.toString()
+            );
 
             updatePropIfNeeded(
                 propsChange,

@@ -19,11 +19,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 public class BlockSizeInfo
 {
     private static final int DFLT_BUF_SIZE_FOR_NUMBERS = 32;
     private static final Path SYS_CLASS_BLOCK = Path.of("/sys/class/block");
+    private static final Path SYS_DEV_BLOCK = Path.of("/sys/dev/block");
+    private static final int S_IFMT = 0170000;
+    private static final int S_IFBLK = 0060000;
     private static final String QUEUE_DIR = "queue";
     private static final String PARTITION_FILE = "partition";
     private static final String QUEUE_PHY_BLK_SIZE = "physical_block_size";
@@ -48,8 +52,9 @@ public class BlockSizeInfo
      * <p>Determines the block size, aka minimum I/O size, for the specified backing storage path.</p>
      *
      * <p>If the specified path is a symbolic link, then an attempt is made to resolve symbolic links
-     * until the actual block device special file is found. The file name of this file is them used
-     * to find the <code>/sys/class/block/.../queue/physical_block_size</code> file in the Linux kernel
+     * until the actual block device special file is found. The file name of this file (or, if that is not a
+     * kernel device name, its device number) is then used to find the
+     * <code>/sys/class/block/.../queue/physical_block_size</code> file in the Linux kernel
      * pseudo-filesystem (of the containing disk, if the block device is a partition).
      * We deliberately do <b>not</b> use <code>minimum_io_size</code> since (by documentation, see
      * https://raw.githubusercontent.com/torvalds/linux/refs/heads/master/Documentation/ABI/stable/sysfs-block
@@ -83,6 +88,68 @@ public class BlockSizeInfo
         return getSize(storageObjRef, QUEUE_DISC_GRAN, DFLT_DISC_GRAN, MIN_DISC_GRAN, MAX_DISC_GRAN);
     }
 
+    /**
+     * Returns the sysfs <code>queue</code> directory holding the queue limits of the given device (of the
+     * containing disk, if the device is a partition).
+     *
+     * @throws IOException if the device cannot be found in sysfs or has no <code>queue</code> directory, so that
+     *     every value read from it would only be a default
+     */
+    public static Path getQueueDir(final Path storageObjRef) throws IOException
+    {
+        return getQueueDir(SYS_CLASS_BLOCK, SYS_DEV_BLOCK, BlockSizeInfo::getDevNumber, storageObjRef);
+    }
+
+    static Path getQueueDir(
+        final Path sysClassBlockRef,
+        final Path sysDevBlockRef,
+        final DevNumberResolver devNumberResolverRef,
+        final Path storageObjRef
+    )
+        throws IOException
+    {
+        final Path queueDir = findQueueDir(
+            sysClassBlockRef,
+            sysDevBlockRef,
+            devNumberResolverRef,
+            SymbolicLinkResolver.resolveSymLink(storageObjRef)
+        );
+        if (!Files.isDirectory(queueDir))
+        {
+            throw new IOException("No queue directory for block device \"" + storageObjRef + "\": " + queueDir);
+        }
+        return queueDir;
+    }
+
+    /**
+     * Returns the device number of the given block device special file as <code>major:minor</code>, the name of its
+     * entry in <code>/sys/dev/block</code>.
+     *
+     * @throws IOException if the file is not a block device special file
+     */
+    static String getDevNumber(final Path blockDeviceRef) throws IOException
+    {
+        final Map<String, Object> attrs;
+        try
+        {
+            attrs = Files.readAttributes(blockDeviceRef, "unix:mode,rdev");
+        }
+        catch (UnsupportedOperationException | IllegalArgumentException exc)
+        {
+            throw new IOException("Cannot read the device number of " + blockDeviceRef, exc);
+        }
+        final int mode = (Integer) attrs.get("mode");
+        if ((mode & S_IFMT) != S_IFBLK)
+        {
+            throw new IOException("Not a block device special file: " + blockDeviceRef);
+        }
+        final long rdev = (Long) attrs.get("rdev");
+        // Linux dev_t encoding, see major() and minor() in glibc's sys/sysmacros.h
+        final long major = ((rdev >>> 32) & 0xFFFFF000L) | ((rdev >>> 8) & 0x00000FFFL);
+        final long minor = ((rdev >>> 12) & 0xFFFFFF00L) | (rdev & 0x000000FFL);
+        return major + ":" + minor;
+    }
+
     private static long getSize(
         final Path storageObjRef,
         final String queueIdRef,
@@ -91,11 +158,22 @@ public class BlockSizeInfo
         final long maxValRef
     )
     {
-        return getSize(SYS_CLASS_BLOCK, storageObjRef, queueIdRef, dfltValRef, minValRef, maxValRef);
+        return getSize(
+            SYS_CLASS_BLOCK,
+            SYS_DEV_BLOCK,
+            BlockSizeInfo::getDevNumber,
+            storageObjRef,
+            queueIdRef,
+            dfltValRef,
+            minValRef,
+            maxValRef
+        );
     }
 
     static long getSize(
         final Path sysClassBlockRef,
+        final Path sysDevBlockRef,
+        final DevNumberResolver devNumberResolverRef,
         final Path storageObjRef,
         final String queueIdRef,
         final long dfltValRef,
@@ -107,8 +185,8 @@ public class BlockSizeInfo
         try
         {
             final Path blockDevice = SymbolicLinkResolver.resolveSymLink(storageObjRef);
-            final Path infoSourceName = blockDevice.getFileName();
-            final Path infoSource = getQueueDir(sysClassBlockRef, infoSourceName.toString()).resolve(queueIdRef);
+            final Path infoSource = findQueueDir(sysClassBlockRef, sysDevBlockRef, devNumberResolverRef, blockDevice)
+                .resolve(queueIdRef);
 
             final byte[] data = new byte[DFLT_BUF_SIZE_FOR_NUMBERS];
             try (FileInputStream fileIn = new FileInputStream(infoSource.toString()))
@@ -138,11 +216,36 @@ public class BlockSizeInfo
     /**
      * Only whole disks have a <code>queue</code> directory in sysfs. A partition shares the request queue of
      * the disk containing it, which is the parent directory of the partition's sysfs directory.
+     *
+     * The sysfs directory is looked up by the name of the device special file in <code>/sys/class/block</code>
+     * first. That name is the kernel's device name only if the special file was created by udev or devtmpfs;
+     * LVM creates <code>/dev/mapper/&lt;vg&gt;-&lt;lv&gt;</code> as a special file of its own (instead of a symlink
+     * to <code>../dm-N</code>) when udev does not manage <code>/dev</code>, e.g. inside a container. Such a device is
+     * found by its device number in <code>/sys/dev/block</code>.
      */
-    private static Path getQueueDir(final Path sysClassBlockRef, final String devName) throws IOException
+    private static Path findQueueDir(
+        final Path sysClassBlockRef,
+        final Path sysDevBlockRef,
+        final DevNumberResolver devNumberResolverRef,
+        final Path blockDeviceRef
+    )
+        throws IOException
     {
-        // /sys/class/block/<dev> is a symlink into /sys/devices/..., resolve it so that getParent() is the disk
-        final Path sysDevDir = sysClassBlockRef.resolve(devName).toRealPath();
+        final @Nullable Path blockDeviceName = blockDeviceRef.getFileName();
+        final @Nullable Path byName = blockDeviceName == null ?
+            null :
+            sysClassBlockRef.resolve(blockDeviceName.toString());
+        // /sys/class/block/<dev> and /sys/dev/block/<major>:<minor> are symlinks into /sys/devices/..., resolve them
+        // so that getParent() is the disk
+        final Path sysDevDir;
+        if (byName != null && Files.exists(byName))
+        {
+            sysDevDir = byName.toRealPath();
+        }
+        else
+        {
+            sysDevDir = sysDevBlockRef.resolve(devNumberResolverRef.getDevNumber(blockDeviceRef)).toRealPath();
+        }
         Path queueDir = sysDevDir.resolve(QUEUE_DIR);
         if (!Files.isDirectory(queueDir) && Files.exists(sysDevDir.resolve(PARTITION_FILE)))
         {
@@ -153,5 +256,11 @@ public class BlockSizeInfo
             }
         }
         return queueDir;
+    }
+
+    @FunctionalInterface
+    interface DevNumberResolver
+    {
+        String getDevNumber(Path blockDevice) throws IOException;
     }
 }
