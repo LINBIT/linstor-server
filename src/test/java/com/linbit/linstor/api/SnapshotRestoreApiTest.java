@@ -20,6 +20,7 @@ import com.linbit.linstor.core.identifier.VolumeNumber;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
+import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.core.objects.Volume;
@@ -548,6 +549,39 @@ public class SnapshotRestoreApiTest extends ApiTestBase
         evaluateTest(
             new RestoreSnapshotCall(ApiConsts.FAIL_IN_USE)
         );
+    }
+
+    @Test
+    public void backupRestoreLockReleasedOnlyIfStale() throws Exception
+    {
+        createDeployedSnapshot();
+
+        enterScope();
+        ResourceDefinition rscDfn = rscDfnMap.get(testRscName);
+        Snapshot snap = rscDfn.getSnapshotDfn(testSnapName).getSnapshot(testNodeName);
+        backupInfoMgr.addAllRestoreEntries(
+            rscDfn,
+            "",
+            TEST_RSC_NAME,
+            Collections.singletonList(snap),
+            Collections.emptyMap(),
+            new RemoteName("dummyremote")
+        );
+        leaveScope();
+
+        enterScope();
+        // the restore is still registered, the lock must not be released
+        assertThat(backupInfoMgr.restoreRemoveStaleEntry(rscDfn)).isFalse();
+        assertThat(backupInfoMgr.restoreContainsRscDfn(rscDfn)).isTrue();
+
+        // a cleanup whose transaction is rolled back only restores the transactional restore-mark
+        backupInfoMgr.removeAllRestoreEntries(rscDfn, TEST_RSC_NAME, snap);
+        transMgrProvider.get().rollback();
+        assertThat(backupInfoMgr.restoreContainsRscDfn(rscDfn)).isTrue();
+
+        assertThat(backupInfoMgr.restoreRemoveStaleEntry(rscDfn)).isTrue();
+        assertThat(backupInfoMgr.restoreContainsRscDfn(rscDfn)).isFalse();
+        leaveScope();
     }
 
     /*
