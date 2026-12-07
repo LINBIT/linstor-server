@@ -47,6 +47,25 @@ public class DmSetupUtils
     {
     }
 
+    public static long getEndSector(
+        final ExtCmdFactory extCmdFactoryRef,
+        final String devicePathRef,
+        @Nullable Long targetSizeInKibRef
+    )
+        throws StorageException
+    {
+        long endSector;
+        if (targetSizeInKibRef != null)
+        {
+            endSector = targetSizeInKibRef * 2;
+        }
+        else
+        {
+            endSector = Commands.getDeviceSizeInSectors(extCmdFactoryRef.create(), devicePathRef);
+        }
+        return endSector;
+    }
+
     public static void suspendIo(
         ErrorReporter errorReporter,
         ExtCmdFactory extCmdFactory,
@@ -271,7 +290,7 @@ public class DmSetupUtils
         );
     }
 
-    public static void reload(
+    public static void reloadAndResume(
         ExtCmdFactory extCmdFactoryRef,
         DmTableData dmTableDataRef
     )

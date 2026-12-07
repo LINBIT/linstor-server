@@ -33,6 +33,7 @@ import com.linbit.linstor.layer.cache.CacheLayerSizeCalculator;
 import com.linbit.linstor.layer.dmsetup.CacheFlushUtils;
 import com.linbit.linstor.layer.dmsetup.DmSetupUtils;
 import com.linbit.linstor.layer.dmsetup.DmSetupUtils.DmCacheData;
+import com.linbit.linstor.layer.utils.LayerVlmSizeUtils;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.Props;
@@ -159,98 +160,102 @@ public class CacheLayer implements DeviceLayer
         return true;
     }
 
+    @Override
+    public void suspendIo(AbsRscLayerObject<Resource> rscDataRef, boolean ignoredAsRootLayerRef)
+        throws ExtCmdFailedException, StorageException, ChildProcessTimeoutException, IOException
+    {
+        Collection<? extends VlmProviderObject<Resource>> vlmDataCol = rscDataRef.getVlmLayerObjects().values();
+        for (VlmProviderObject<Resource> vlmData : vlmDataCol)
+        {
+            suspendIo(vlmData);
+        }
+    }
+
     /**
      * Suspending a dm-cache device is relatively easy. Forcing it to also flush the data to its origin (backing)
      * device is quite tricky.
      * The general procedure looks as follows:
      * <ul>
      *  <li><code>dmsetup reload $cache_dev --table ...</code> using <code>cleaner</code> policy. This should flush
-     *      the content to the origin device eventually, but it might take about 20-30 seconds. Since we do not want
-     *      to wait for that long, we will also need to play around with the <code>migration_threashold</code> to
-     *      speed things up.</li>
+     *      the content to the origin device eventually, but it might take about 20-30 seconds. This has nothing to do
+     *      with disk-speed, but with a cache-internal threshold when cached data is flushed to the origin disk. Since
+     *      we do not want to wait for that long, we will also need to play around with the
+     *      <code>migration_threshold</code> to speed things up.</li>
      *  <li><code>dmsetup resume $cache_dev</code>. This is necessary for the just set <code>cleaner</code> policy to
      *      get applied/activated</li>
-     *  <li><code>dmsetup message $cache_dev 0 migration_threshold $nr_of_sectory</code> to speed up migrating data
-     *      from the cache device to the origin</li>
-     *  <li><code>dmsetup suspend $cache_dev</code>. We will still need to wait for all dirty blocks to get written,
-     *      but we at least want the application above us to stop writing new data.</li>
+     *  <li><code>dmsetup message $cache_dev 0 migration_threshold $nr_of_sectors</code> to skip the possible delay
+     *      mentioned above, so the cached data is flushed asap to the origin</li>
      *  <li>Wait until <code>dmsetup status $cache_dev</code> shows 0 dirty blocks. We want to avoid a busy loop which
      *      would rapid fire <code>dmsetup status</code> commands. Instead we hope for
      *      <code>dmsetup wait $cache_dev $last_known_event_nr</code> to wake us up in dirty blocks got migrated to
      *      the origin device.</li>
+     *  <li><code>dmsetup suspend $cache_dev</code> to finally suspend the device as requested.</li>
      * </ul>
      *
      * This method will block until all dirty blocks are written to the origin (backing) device.
      */
-    @Override
-    public void suspendIo(AbsRscLayerObject<Resource> rscDataRef, boolean ignoredAsRootLayerRef)
-        throws ExtCmdFailedException, StorageException, ChildProcessTimeoutException, IOException
+    private void suspendIo(VlmProviderObject<Resource> vlmData)
+        throws StorageException, ExtCmdFailedException, ChildProcessTimeoutException, IOException
     {
-        // the general procedure is described in the java-doc, but we still try to change the policy and send the
-        // 'migration_threshold' message to all volumes asap and only afterwards wait for all volumes to finish
-        // with the migration, hence the two loops over the same vlmData
-        Collection<? extends VlmProviderObject<Resource>> vlmDataCol = rscDataRef.getVlmLayerObjects().values();
-        for (VlmProviderObject<Resource> vlmData : vlmDataCol)
+        CacheVlmData<Resource> cacheVlmData = (CacheVlmData<Resource>) vlmData;
+        long endSector = Commands.getDeviceSizeInSectors(extCmdFactory.create(), cacheVlmData.getDataDevice());
+        @Nullable String cacheDevIdentifier = cacheVlmData.getIdentifier();
+        if (cacheDevIdentifier == null)
         {
-            CacheVlmData<Resource> cacheVlmData = (CacheVlmData<Resource>) vlmData;
-            // DmSetupUtils.suspendIo(errorReporter, extCmdFactory, cacheVlmData, true, null);4
-            long endSector = Commands.getDeviceSizeInSectors(extCmdFactory.create(), cacheVlmData.getDataDevice());
-            @Nullable String cacheDevIdentifier = cacheVlmData.getIdentifier();
-            if (cacheDevIdentifier == null)
-            {
-                throw new StorageException(
-                    "Cache device has unexpectedly no identifier. " + cacheVlmData.getDevicePath() + ", " + cacheVlmData
-                        .getDataDevice()
-                );
-            }
-            DmSetupUtils.reload(
-                extCmdFactory,
-                getDmCacheData(cacheVlmData, OverridePolicy.CLEANER, endSector)
+            throw new StorageException(
+                "Cache device has unexpectedly no identifier. " + cacheVlmData.getDevicePath() + ", " + cacheVlmData
+                    .getDataDevice()
             );
-            // for some reason "cleaner" policy only starts working when we also resume-io...
-            DmSetupUtils.suspendIo(errorReporter, extCmdFactory, cacheVlmData, false, null);
-            DmSetupUtils.message(
-                extCmdFactory,
-                cacheDevIdentifier,
-                0L,
-                new String[]
-                {
-                    "migration_threshold", Long.toString(endSector)
-                }
-            );
-
-            long start = System.currentTimeMillis();
-            long now = start;
-            long dirtyCacheBlocks = 1;
-            long flushTimeout = getFlushTimeout(cacheVlmData);
-            while (dirtyCacheBlocks > 0 && now - start < flushTimeout)
+        }
+        // only a "resume" activates the new policy (CLEANER)
+        DmSetupUtils.reloadAndResume(
+            extCmdFactory,
+            getDmCacheData(cacheVlmData, OverridePolicy.CLEANER, null)
+        );
+        DmSetupUtils.message(
+            extCmdFactory,
+            cacheDevIdentifier,
+            0L,
+            new String[]
             {
-                long lastEventNr = DmSetupUtils.getLastEventNr(extCmdFactory, cacheVlmData);
-                dirtyCacheBlocks = DmSetupUtils.getDirtyCacheBlocks(extCmdFactory, cacheDevIdentifier);
-                if (dirtyCacheBlocks > 0)
-                {
-                    ExtCmd extCmd = extCmdFactory.create();
-                    extCmd.setTimeout(TimeoutType.WAIT, DFLT_DMSETUP_WAIT_TIMEOUT_IN_MS);
-                    try
-                    {
-                        DmSetupUtils.wait(extCmd, cacheDevIdentifier, lastEventNr);
-                    }
-                    catch (ChildProcessTimeoutException ignored)
-                    {
-                    }
-                }
-
-                now = System.currentTimeMillis();
+                "migration_threshold", Long.toString(endSector)
             }
+        );
 
+        long start = System.currentTimeMillis();
+        long now = start;
+        long dirtyCacheBlocks = 1;
+        long flushTimeout = getFlushTimeout(cacheVlmData);
+        while (dirtyCacheBlocks > 0 && now - start < flushTimeout)
+        {
+            long lastEventNr = DmSetupUtils.getLastEventNr(extCmdFactory, cacheVlmData);
+            dirtyCacheBlocks = DmSetupUtils.getDirtyCacheBlocks(extCmdFactory, cacheDevIdentifier);
             if (dirtyCacheBlocks > 0)
             {
-                throw new StorageException(
-                    "Cache device " + cacheDevIdentifier + " did not flush its data within " + flushTimeout + "ms"
-                );
+                ExtCmd extCmd = extCmdFactory.create();
+                extCmd.setTimeout(TimeoutType.WAIT, DFLT_DMSETUP_WAIT_TIMEOUT_IN_MS);
+                try
+                {
+                    DmSetupUtils.wait(extCmd, cacheDevIdentifier, lastEventNr);
+                }
+                catch (ChildProcessTimeoutException ignored)
+                {
+                }
             }
-            DmSetupUtils.suspendIo(errorReporter, extCmdFactory, cacheVlmData, true, null);
+
+            now = System.currentTimeMillis();
         }
+
+        if (dirtyCacheBlocks > 0)
+        {
+            throw new StorageException(
+                "Cache device " + cacheDevIdentifier + " did not flush its data within " + flushTimeout + "ms"
+            );
+        }
+        // now that the dirty blocks are flushed, we can finally suspend for real.
+        // we cannot suspend earlier since a suspended cache device also suspends its flush-procedure, so dirty blocks
+        // stay dirty while suspended.
+        DmSetupUtils.suspendIo(errorReporter, extCmdFactory, cacheVlmData, true, null);
     }
 
     private long getFlushTimeout(CacheVlmData<Resource> cacheVlmDataRef)
@@ -274,7 +279,7 @@ public class CacheLayer implements DeviceLayer
     private DmCacheData getDmCacheData(
         CacheVlmData<Resource> cacheVlmDataRef,
         OverridePolicy overridePolicyRef,
-        @Nullable Long endSectorRef
+        @Nullable Long expectedSizeInKibRef
     )
         throws StorageException
     {
@@ -296,8 +301,8 @@ public class CacheLayer implements DeviceLayer
             // ApiConsts.NAMESPC_CACHE_POLICY_ARGS
             // );
             AbsVolume<Resource> vlm = cacheVlmDataRef.getVolume();
-            String dataDevice = Objects.requireNonNull(cacheVlmDataRef.getDataDevice());
 
+            String dataDevice = Objects.requireNonNull(Objects.requireNonNull(cacheVlmDataRef.getDataDevice()));
             @Nullable String feature;
             String policy;
             switch (overridePolicyRef)
@@ -315,9 +320,7 @@ public class CacheLayer implements DeviceLayer
             return new DmSetupUtils.DmCacheData(
                 cacheVlmDataRef.getIdentifier(),
                 0L,
-                endSectorRef == null ?
-                    Commands.getDeviceSizeInSectors(extCmdFactory.create(), dataDevice) :
-                    endSectorRef,
+                DmSetupUtils.getEndSector(extCmdFactory, dataDevice, expectedSizeInKibRef),
                 dataDevice,
                 Objects.requireNonNull(cacheVlmDataRef.getCacheDevice()),
                 Objects.requireNonNull(cacheVlmDataRef.getMetaDevice()),
@@ -347,13 +350,18 @@ public class CacheLayer implements DeviceLayer
     {
         for (VlmProviderObject<Resource> vlmData : rscDataRef.getVlmLayerObjects().values())
         {
-            CacheVlmData<Resource> cacheVlmData = (CacheVlmData<Resource>) vlmData;
-            DmSetupUtils.reload(
-                extCmdFactory,
-                getDmCacheData(cacheVlmData, OverridePolicy.DEFAULT, null)
-            );
-            DmSetupUtils.suspendIo(errorReporter, extCmdFactory, vlmData, false, null);
+            resumeIo(vlmData, null);
         }
+    }
+
+    private void resumeIo(VlmProviderObject<Resource> vlmData, @Nullable Long expectedSizeInKibRef)
+        throws StorageException
+    {
+        CacheVlmData<Resource> cacheVlmData = (CacheVlmData<Resource>) vlmData;
+        DmSetupUtils.reloadAndResume(
+            extCmdFactory,
+            getDmCacheData(cacheVlmData, OverridePolicy.DEFAULT, expectedSizeInKibRef)
+        );
     }
 
     @Override
@@ -379,7 +387,8 @@ public class CacheLayer implements DeviceLayer
         );
         for (CacheVlmData<Resource> vlmData : rscData.getVlmLayerObjects().values())
         {
-            boolean shouldVlmExist = ((Volume) vlmData.getVolume()).getFlags().isUnset(
+            StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+            boolean shouldVlmExist = vlmFlags.isUnset(
                 Volume.Flags.DELETE,
                 Volume.Flags.CLONING
             ) && vlmData.getVolume().getVolumeDefinition().getFlags().isUnset(
@@ -405,6 +414,29 @@ public class CacheLayer implements DeviceLayer
                         vlmData.getIdentifier(),
                         vlmData.getDevicePath()
                     );
+                }
+            }
+            else if (vlmFlags.isSet(Volume.Flags.RESIZE) && vlmData.exists())
+            {
+                LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
+                if (vlmData.getSizeState().equals(VlmProviderObject.Size.TOO_LARGE))
+                {
+                    try
+                    {
+                        // sets the cache device into CLEANER policy, suspends the device and waits until all dirty
+                        // blocks are flushed.
+                        suspendIo(vlmData);
+                        // resume with the new (shrunken) size.
+                        resumeIo(vlmData, vlmData.getExpectedSize());
+                    }
+                    catch (ExtCmdFailedException | ChildProcessTimeoutException | IOException exc)
+                    {
+                        throw new StorageException(
+                            "Exception while flushing or resuming cache device pre-shrink. Volume: " +
+                                vlmData.getIdentifier(),
+                            exc
+                        );
+                    }
                 }
             }
         }
@@ -445,18 +477,24 @@ public class CacheLayer implements DeviceLayer
                 );
                 if (shouldVlmExist)
                 {
-                    if (!vlmData.exists())
+                    if (vlmData.exists())
                     {
-                        vlmData.setDataDevice(
-                            vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_DATA).getDevicePath()
-                        );
-                        vlmData.setCacheDevice(
-                            vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_CACHE_CACHE).getDevicePath()
-                        );
-                        vlmData.setMetaDevice(
-                            vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_CACHE_META).getDevicePath()
-                        );
-
+                        StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+                        if (vlmFlags.isSet(Volume.Flags.RESIZE))
+                        {
+                            LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
+                            // even if we just shrunk, expected size should be the same as usableSize (due to the
+                            // shrinking) however, for the case we miscalculated something, we always try to grow.
+                            // growing is idempotent so if we are already at 100% of the device, the command should
+                            // be a noop
+                            DmSetupUtils.reloadAndResume(
+                                extCmdFactory,
+                                getDmCacheData(vlmData, OverridePolicy.DEFAULT, null)
+                            );
+                        }
+                    }
+                    else
+                    {
                         DmSetupUtils.create(extCmdFactory, getDmCacheData(vlmData, OverridePolicy.DEFAULT, null));
 
                         vlmData.setDevicePath(String.format(FORMAT_DEV_PATH, vlmData.getIdentifier()));

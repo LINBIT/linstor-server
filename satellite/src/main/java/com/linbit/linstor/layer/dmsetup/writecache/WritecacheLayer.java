@@ -27,6 +27,7 @@ import com.linbit.linstor.layer.ReadOnlyOpener;
 import com.linbit.linstor.layer.ReadOnlySnapshotHandle;
 import com.linbit.linstor.layer.dmsetup.CacheFlushUtils;
 import com.linbit.linstor.layer.dmsetup.DmSetupUtils;
+import com.linbit.linstor.layer.utils.LayerVlmSizeUtils;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.stateflags.StateFlags;
@@ -37,7 +38,6 @@ import com.linbit.linstor.storage.data.adapter.writecache.WritecacheVlmData;
 import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
-import com.linbit.linstor.storage.utils.Commands;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
 import com.linbit.utils.ShellUtils;
 
@@ -220,7 +220,8 @@ public class WritecacheLayer implements DeviceLayer
         );
         for (WritecacheVlmData<Resource> vlmData : rscData.getVlmLayerObjects().values())
         {
-            boolean shouldVlmExist = ((Volume) vlmData.getVolume()).getFlags().isUnset(
+            StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+            boolean shouldVlmExist = vlmFlags.isUnset(
                 Volume.Flags.DELETE,
                 Volume.Flags.CLONING
             ) && vlmData.getVolume().getVolumeDefinition().getFlags().isUnset(
@@ -248,6 +249,17 @@ public class WritecacheLayer implements DeviceLayer
                     );
                 }
             }
+            else if (vlmFlags.isSet(Volume.Flags.RESIZE) && vlmData.exists())
+            {
+                LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
+                if (vlmData.getSizeState().equals(VlmProviderObject.Size.TOO_LARGE))
+                {
+                    DmSetupUtils.reloadAndResume(
+                        extCmdFactory,
+                        createDmWritecacheData(apiCallRcRef, vlmData, vlmData.getExpectedSize())
+                    );
+                }
+            }
         }
 
         resourceProcessorProvider.get().processResource(
@@ -262,7 +274,7 @@ public class WritecacheLayer implements DeviceLayer
         }
         else
         {
-            resourceProcessorProvider.get().processResource(cacheRscChild,apiCallRcRef);
+            resourceProcessorProvider.get().processResource(cacheRscChild, apiCallRcRef);
         }
 
         if (shouldRscExist)
@@ -277,139 +289,175 @@ public class WritecacheLayer implements DeviceLayer
                 );
                 if (shouldVlmExist)
                 {
-                    PriorityProps prioProps;
+                    if (vlmData.exists())
                     {
-                        Volume vlm = (Volume) vlmData.getVolume();
-                        ResourceDefinition rscDfn = vlm.getResourceDefinition();
-                        ResourceGroup rscGrp = rscDfn.getResourceGroup();
-                        prioProps = new PriorityProps(
-                            vlm.getProps(),
-                            vlm.getVolumeDefinition().getProps(),
-                            rscDfn.getProps(),
-                            rscGrp.getVolumeGroupProps(vlmData.getVlmNr()),
-                            rscGrp.getProps(),
-                            localNodeProps,
-                            stltConfAccessor.getReadonlyProps()
-                        );
+                        StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+                        if (vlmFlags.isSet(Volume.Flags.RESIZE))
+                        {
+                            LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
+                            // even if we just shrunk, expected size should be the same as usableSize (due to the
+                            // shrinking) however, for the case we miscalculated something, we always try to grow.
+                            // growing is idempotent so if we are already at 100% of the device, the command should be a
+                            // noop
+                            DmSetupUtils.reloadAndResume(
+                                extCmdFactory,
+                                createDmWritecacheData(apiCallRcRef, vlmData, null)
+                            );
+                        }
                     }
-                    if (!vlmData.exists())
+                    else
                     {
-                        VlmProviderObject<Resource> dataChild = vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_DATA);
-                        VlmProviderObject<Resource> cacheChild = vlmData.getChildBySuffix(
-                            RscLayerSuffixes.SUFFIX_WRITECACHE_CACHE
-                        );
-                        boolean considerCacheAsPmem = false;
-                        {
-                            boolean allStorPoolsPmem = true;
-                            boolean onePmem = false;
-                            Set<StorPool> storPoolSet = LayerVlmUtils.getStorPoolSet(cacheChild);
-                            for (StorPool storPool : storPoolSet)
-                            {
-                                if (storPool.isPmem())
-                                {
-                                    onePmem = true;
-                                }
-                                else
-                                {
-                                    allStorPoolsPmem = false;
-                                }
-                            }
-                            errorReporter.logTrace(
-                                "Writecache: at least one pmem: %s, all pmem: %s",
-                                onePmem,
-                                allStorPoolsPmem
-                            );
-
-                            if (!allStorPoolsPmem && onePmem)
-                            {
-                                apiCallRcRef.addEntries(
-                                    ApiCallRcImpl.singleApiCallRc(
-                                        ApiConsts.MASK_VLM | ApiConsts.MASK_CRT |
-                                            ApiConsts.WARN_MIXED_PMEM_AND_NON_PMEM,
-                                        "Some storage pools are based on pmem while others are not. " +
-                                            "Falling back to 's' mode."
-                                    )
-                                );
-                            }
-                            if (allStorPoolsPmem)
-                            {
-                                considerCacheAsPmem = true;
-                            }
-                            errorReporter.logDebug(
-                                "Writecache: considering used storage pool%s as pmem: %s",
-                                storPoolSet.size() == 1 ?
-                                    " [" + storPoolSet.iterator().next().getName().displayValue + "]" :
-                                    "s " + storPoolSet,
-                                considerCacheAsPmem
-                            );
-                        }
-
-                        Map<String, String> dmsetupOptsMap = prioProps.renderRelativeMap(
-                            ApiConsts.NAMESPC_WRITECACHE_OPTIONS
-                        );
-
-                        StringBuilder dmsetupOptsSb = new StringBuilder();
-                        for (Entry<String, String> entry : dmsetupOptsMap.entrySet())
-                        {
-                            String key = null;
-                            String value = null;
-                            switch (entry.getKey())
-                            {
-                                case ApiConsts.KEY_WRITECACHE_OPTION_ADDITIONAL -> { key = entry.getValue(); }
-                                case ApiConsts.KEY_WRITECACHE_OPTION_FUA -> {
-                                    if (entry.getValue().equals(ApiConsts.VAL_WRITECACHE_FUA_ON))
-                                    {
-                                        key = "fua";
-                                    }
-                                    else
-                                    {
-                                        key = "nofua";
-                                    }
-                                }
-                                default -> {
-                                    key = OPTS_LUT.get(entry.getKey());
-                                    value = entry.getValue();
-                                }
-                            }
-                            dmsetupOptsSb.append(key).append(" ");
-                            if (value != null)
-                            {
-                                dmsetupOptsSb.append(value).append(" ");
-                            }
-                        }
-                        if (dmsetupOptsSb.length() > 0)
-                        {
-                            dmsetupOptsSb.setLength(dmsetupOptsSb.length() - 1); // cut the last " "
-                        }
-                        String dmsetupOptsStr = dmsetupOptsSb.toString();
-                        int dmsetupOpsCounts = ShellUtils.shellSplit(dmsetupOptsStr).size();
-
                         DmSetupUtils.create(
                             extCmdFactory,
-                            new DmSetupUtils.DmWriteCacheData(
-                                vlmData.getIdentifier(),
-                                0L,
-                                Commands.getDeviceSizeInSectors(extCmdFactory.create(), dataChild.getDevicePath()),
-                                considerCacheAsPmem,
-                                dataChild.getDevicePath(),
-                                cacheChild.getDevicePath(),
-                                4096,
-                                dmsetupOpsCounts + " " + dmsetupOptsStr
-                            )
+                            createDmWritecacheData(apiCallRcRef, vlmData, null)
                         );
 
-                        vlmData.setDevicePath(
-                            String.format(
-                                FORMAT_DEV_PATH,
-                                vlmData.getIdentifier()
-                            )
-                        );
+                        vlmData.setDevicePath(String.format(FORMAT_DEV_PATH, vlmData.getIdentifier()));
                         vlmData.setExists(true);
                         errorReporter.logDebug("Writecache: device (%s) created", vlmData.getDevicePath());
                     }
                 }
             }
         }
+    }
+
+    private DmSetupUtils.DmWriteCacheData createDmWritecacheData(
+        ApiCallRcImpl apiCallRcRef,
+        WritecacheVlmData<Resource> vlmDataRef,
+        @Nullable Long targetSizeInKib
+    )
+        throws StorageException
+    {
+        final VlmProviderObject<Resource> dataChild = vlmDataRef.getChildBySuffix(RscLayerSuffixes.SUFFIX_DATA);
+        final VlmProviderObject<Resource> cacheChild = vlmDataRef.getChildBySuffix(
+            RscLayerSuffixes.SUFFIX_WRITECACHE_CACHE
+        );
+        final AdditionalOpts additionalOpts = getAdditionalOpts(vlmDataRef);
+        return new DmSetupUtils.DmWriteCacheData(
+            vlmDataRef.getIdentifier(),
+            0L,
+            DmSetupUtils.getEndSector(extCmdFactory, dataChild.getDevicePath(), targetSizeInKib),
+            considerCacheAsPmem(apiCallRcRef, cacheChild),
+            dataChild.getDevicePath(),
+            cacheChild.getDevicePath(),
+            4096,
+            additionalOpts.count + " " + additionalOpts.opts
+        );
+    }
+
+    private record AdditionalOpts(int count, String opts)
+    {
+    }
+
+    private AdditionalOpts getAdditionalOpts(WritecacheVlmData<Resource> vlmDataRef)
+    {
+        PriorityProps prioProps = getPrioProps(vlmDataRef);
+        Map<String, String> dmsetupOptsMap = prioProps.renderRelativeMap(
+            ApiConsts.NAMESPC_WRITECACHE_OPTIONS
+        );
+        StringBuilder dmsetupOptsSb = new StringBuilder();
+        for (Entry<String, String> entry : dmsetupOptsMap.entrySet())
+        {
+            String key = null;
+            String value = null;
+            switch (entry.getKey())
+            {
+                case ApiConsts.KEY_WRITECACHE_OPTION_ADDITIONAL -> {
+                    key = entry.getValue();
+                }
+                case ApiConsts.KEY_WRITECACHE_OPTION_FUA -> {
+                    if (entry.getValue().equals(ApiConsts.VAL_WRITECACHE_FUA_ON))
+                    {
+                        key = "fua";
+                    }
+                    else
+                    {
+                        key = "nofua";
+                    }
+                }
+                default -> {
+                    key = OPTS_LUT.get(entry.getKey());
+                    value = entry.getValue();
+                }
+            }
+            dmsetupOptsSb.append(key).append(" ");
+            if (value != null)
+            {
+                dmsetupOptsSb.append(value).append(" ");
+            }
+        }
+        if (!dmsetupOptsSb.isEmpty())
+        {
+            dmsetupOptsSb.setLength(dmsetupOptsSb.length() - 1); // cut the last " "
+        }
+        String dmsetupOptsStr = dmsetupOptsSb.toString();
+        int dmsetupOpsCounts = ShellUtils.shellSplit(dmsetupOptsStr).size();
+        return new AdditionalOpts(dmsetupOpsCounts, dmsetupOptsStr);
+    }
+
+    private PriorityProps getPrioProps(WritecacheVlmData<Resource> vlmDataRef)
+    {
+        Volume vlm = (Volume) vlmDataRef.getVolume();
+        ResourceDefinition rscDfn = vlm.getResourceDefinition();
+        ResourceGroup rscGrp = rscDfn.getResourceGroup();
+        return new PriorityProps(
+            vlm.getProps(),
+            vlm.getVolumeDefinition().getProps(),
+            rscDfn.getProps(),
+            rscGrp.getVolumeGroupProps(vlmDataRef.getVlmNr()),
+            rscGrp.getProps(),
+            localNodeProps,
+            stltConfAccessor.getReadonlyProps()
+        );
+    }
+
+    private boolean considerCacheAsPmem(ApiCallRcImpl apiCallRcRef, VlmProviderObject<Resource> cacheChildRef)
+    {
+        boolean ret = false;
+
+        boolean allStorPoolsPmem = true;
+        boolean onePmem = false;
+        Set<StorPool> storPoolSet = LayerVlmUtils.getStorPoolSet(cacheChildRef);
+        for (StorPool storPool : storPoolSet)
+        {
+            if (storPool.isPmem())
+            {
+                onePmem = true;
+            }
+            else
+            {
+                allStorPoolsPmem = false;
+            }
+        }
+        errorReporter.logTrace(
+            "Writecache: at least one pmem: %s, all pmem: %s",
+            onePmem,
+            allStorPoolsPmem
+        );
+
+        if (!allStorPoolsPmem && onePmem)
+        {
+            apiCallRcRef.addEntries(
+                ApiCallRcImpl.singleApiCallRc(
+                    ApiConsts.MASK_VLM | ApiConsts.MASK_CRT |
+                        ApiConsts.WARN_MIXED_PMEM_AND_NON_PMEM,
+                    "Some storage pools are based on pmem while others are not. " +
+                        "Falling back to 's' mode."
+                )
+            );
+        }
+        if (allStorPoolsPmem)
+        {
+            ret = true;
+        }
+        errorReporter.logDebug(
+            "Writecache: considering used storage pool%s as pmem: %s",
+            storPoolSet.size() == 1 ?
+                " [" + storPoolSet.iterator().next().getName().displayValue + "]" :
+                "s " + storPoolSet,
+            ret
+        );
+        return ret;
     }
 
     /**

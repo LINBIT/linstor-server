@@ -34,6 +34,7 @@ import com.linbit.linstor.layer.DeviceLayer;
 import com.linbit.linstor.layer.ReadOnlyOpener;
 import com.linbit.linstor.layer.ReadOnlySnapshotHandle;
 import com.linbit.linstor.layer.dmsetup.DmSetupUtils;
+import com.linbit.linstor.layer.utils.LayerVlmSizeUtils;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.Props;
@@ -241,8 +242,7 @@ public class LuksLayer implements DeviceLayer
             else
             {
                 // shrink if necessary
-                if (((Volume) vlmData.getVolume()).getFlags().isSet(Volume.Flags.RESIZE) &&
-                    vlmData.getSizeState().equals(Size.TOO_LARGE))
+                if (((Volume) vlmData.getVolume()).getFlags().isSet(Volume.Flags.RESIZE))
                 {
                     String identifier = getIdentifier(vlmData);
 
@@ -252,17 +252,25 @@ public class LuksLayer implements DeviceLayer
 
                     if (isOpen && alreadyLuks)
                     {
-                        if (decryptedPassphrase != null)
-                        {
-                            cryptSetup.shrink(vlmData, vlmData.getDecryptedPassword());
-                            // do not set Size.AS_EXPECTED as we will need to grow as much as we can
-                            // once the layers below us are done shrinking
-                            // vlmData.setSizeState(Size.AS_EXPECTED);
+                        if (vlmData.getDevicePath() == null)
+                        { // we need a devicePath for LayerVlmSizeUtils.updateUsableSizeAndSizeState
+                            vlmData.setDevicePath(cryptSetup.getLuksVolumePath(identifier));
                         }
-                        else
+                        LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
+                        if (vlmData.getSizeState().equals(Size.TOO_LARGE))
                         {
-                            failedMissingDecryptedPassphrase = true;
-                            vlmData.setFailed(true);
+                            if (decryptedPassphrase != null)
+                            {
+                                cryptSetup.shrink(vlmData, vlmData.getDecryptedPassword());
+                                // do not set Size.AS_EXPECTED as we will need to grow as much as we can
+                                // once the layers below us are done shrinking
+                                // vlmData.setSizeState(Size.AS_EXPECTED);
+                            }
+                            else
+                            {
+                                failedMissingDecryptedPassphrase = true;
+                                vlmData.setFailed(true);
+                            }
                         }
                     }
                 }
@@ -378,9 +386,12 @@ public class LuksLayer implements DeviceLayer
                     }
                 }
 
-                if (((Volume) vlmData.getVolume()).getFlags().isSet(Volume.Flags.RESIZE) &&
-                    !vlmData.getSizeState().equals(Size.AS_EXPECTED))
+                if (((Volume) vlmData.getVolume()).getFlags().isSet(Volume.Flags.RESIZE))
                 {
+                    LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
+                    // even if we just shrunk, expected size should be the same as usableSize (due to the shrinking)
+                    // however, for the case we miscalculated something, we always try to grow. growing is idempotent
+                    // so if we are already at 100% of the device, the command should be a noop
                     if (decryptedPassphrase != null)
                     {
                         cryptSetup.grow(vlmData, vlmData.getDecryptedPassword());

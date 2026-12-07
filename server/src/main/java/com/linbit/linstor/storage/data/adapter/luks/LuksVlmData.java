@@ -102,21 +102,6 @@ public class LuksVlmData<RSC extends AbsResource<RSC>>
     @Override
     public void setUsableSize(long usableSizeRef) throws DatabaseException
     {
-        if (usableSizeRef != usableSize.get())
-        {
-            if (usableSize.get() < usableSizeRef)
-            {
-                sizeState = Size.TOO_SMALL;
-            }
-            else
-            {
-                sizeState = Size.TOO_LARGE;
-            }
-        }
-        else
-        {
-            sizeState = Size.AS_EXPECTED;
-        }
         usableSize.set(usableSizeRef);
     }
 

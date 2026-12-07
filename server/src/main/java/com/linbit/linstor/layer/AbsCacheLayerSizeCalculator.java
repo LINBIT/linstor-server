@@ -164,6 +164,7 @@ public abstract class AbsCacheLayerSizeCalculator<VLM_DATA extends VlmLayerObjec
             // this should be done before using calcSize since that method is based on our usable size
             vlmData.setUsableSize(dataChildVlmData.getUsableSize() - metadataSizeOnDataDevice);
         }
+        vlmData.setExpectedSize(vlmData.getUsableSize());
 
         if (allCacheChildrenExists)
         {
@@ -233,6 +234,10 @@ public abstract class AbsCacheLayerSizeCalculator<VLM_DATA extends VlmLayerObjec
 
             cacheChildVlmDataRef.setUsableSize(cacheSize);
             updateAllocatedSizeFromUsableSize(cacheChildVlmDataRef);
+            // we deliberately do not setExpectedSize here, since every layer is expected to manage expectedSize
+            // on their own.
+
+            ret += cacheSize;
         }
         return ret;
     }

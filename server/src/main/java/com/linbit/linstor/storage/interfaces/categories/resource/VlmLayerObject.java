@@ -41,6 +41,12 @@ public interface VlmLayerObject<RSC extends AbsResource<RSC>>
         return ret;
     }
 
+    default @Nullable String getChildDevicePath(String suffixRef)
+    {
+        @Nullable VlmProviderObject<RSC> childBySuffix = getChildBySuffix(suffixRef);
+        return childBySuffix == null ? null : childBySuffix.getDevicePath();
+    }
+
     /*
      * Layers above StorageLayer usually do not have special storage pools, but either pass the processing
      * to the lower layer (eventually to the StorageLayer) or do not pass the processing at all.

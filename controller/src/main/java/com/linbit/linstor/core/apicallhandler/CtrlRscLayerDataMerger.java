@@ -513,8 +513,6 @@ public class CtrlRscLayerDataMerger extends AbsLayerRscDataMerger<Resource>
     {
         writecacheVlmDataRef.setAllocatedSize(vlmPojoRef.getAllocatedSize());
         writecacheVlmDataRef.setDevicePath(vlmPojoRef.getDevicePath());
-        writecacheVlmDataRef.setDataDevice(vlmPojoRef.getDataDevice());
-        writecacheVlmDataRef.setCacheDevice(vlmPojoRef.getCacheDevice());
         writecacheVlmDataRef.setDiskState(vlmPojoRef.getDiskState());
         writecacheVlmDataRef.setUsableSize(vlmPojoRef.getUsableSize());
         writecacheVlmDataRef.setDiscGran(vlmPojoRef.getDiscGran());
@@ -566,9 +564,6 @@ public class CtrlRscLayerDataMerger extends AbsLayerRscDataMerger<Resource>
     {
         cacheVlmDataRef.setAllocatedSize(vlmPojoRef.getAllocatedSize());
         cacheVlmDataRef.setDevicePath(vlmPojoRef.getDevicePath());
-        cacheVlmDataRef.setDataDevice(vlmPojoRef.getDataDevice());
-        cacheVlmDataRef.setCacheDevice(vlmPojoRef.getCacheDevice());
-        cacheVlmDataRef.setMetaDevice(vlmPojoRef.getMetaDevice());
         cacheVlmDataRef.setDiskState(vlmPojoRef.getDiskState());
         cacheVlmDataRef.setUsableSize(vlmPojoRef.getUsableSize());
         cacheVlmDataRef.setDiscGran(vlmPojoRef.getDiscGran());

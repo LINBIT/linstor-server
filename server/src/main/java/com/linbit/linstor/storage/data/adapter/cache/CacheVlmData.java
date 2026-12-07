@@ -7,6 +7,7 @@ import com.linbit.linstor.core.objects.AbsVolume;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.storage.data.AbsVlmData;
+import com.linbit.linstor.storage.data.RscLayerSuffixes;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmDfnLayerObject;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmLayerObject;
 import com.linbit.linstor.storage.interfaces.layers.State;
@@ -31,9 +32,6 @@ public class CacheVlmData<RSC extends AbsResource<RSC>>
 
     // not persisted, serialized, ctrl and stlt
     private @Nullable String diskState;
-    private @Nullable String dataDevice;
-    private @Nullable String cacheDevice;
-    private @Nullable String metaDevice;
 
     // not persisted, not serialized, stlt only
     private @Nullable String identifier;
@@ -111,32 +109,17 @@ public class CacheVlmData<RSC extends AbsResource<RSC>>
     @Override
     public @Nullable String getDataDevice()
     {
-        return dataDevice;
-    }
-
-    public void setDataDevice(@Nullable String dataDeviceRef)
-    {
-        dataDevice = dataDeviceRef;
+        return getChildDevicePath(RscLayerSuffixes.SUFFIX_DATA);
     }
 
     public @Nullable String getCacheDevice()
     {
-        return cacheDevice;
-    }
-
-    public void setCacheDevice(@Nullable String cacheDeviceRef)
-    {
-        cacheDevice = cacheDeviceRef;
+        return getChildDevicePath(RscLayerSuffixes.SUFFIX_CACHE_CACHE);
     }
 
     public @Nullable String getMetaDevice()
     {
-        return metaDevice;
-    }
-
-    public void setMetaDevice(@Nullable String metaDeviceRef)
-    {
-        metaDevice = metaDeviceRef;
+        return getChildDevicePath(RscLayerSuffixes.SUFFIX_CACHE_META);
     }
 
     @Override
@@ -182,9 +165,9 @@ public class CacheVlmData<RSC extends AbsResource<RSC>>
         return new CacheVlmPojo(
             getVlmNr().value,
             devicePath.get(),
-            dataDevice,
-            cacheDevice,
-            metaDevice,
+            getDataDevice(),
+            getCacheDevice(),
+            getMetaDevice(),
             cacheStorPool == null ? null : cacheStorPool.getName().displayValue,
             metaStorPool == null ? null : metaStorPool.getName().displayValue,
             allocatedSize.get(),

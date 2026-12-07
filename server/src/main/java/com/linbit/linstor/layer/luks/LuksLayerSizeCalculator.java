@@ -83,6 +83,7 @@ public class LuksLayerSizeCalculator extends AbsLayerSizeCalculator<LuksVlmData<
         long usableSizeChild = childVlmData.getUsableSize();
         luksDataRef.setAllocatedSize(usableSizeChild);
         luksDataRef.setUsableSize(usableSizeChild - luksHeaderSize);
+        luksDataRef.setExpectedSize(usableSizeChild - luksHeaderSize);
     }
 
     @Override
@@ -106,6 +107,7 @@ public class LuksLayerSizeCalculator extends AbsLayerSizeCalculator<LuksVlmData<
         long usableSizeChild = childVlmData.getUsableSize();
         luksDataRef.setAllocatedSize(usableSizeChild);
         luksDataRef.setUsableSize(usableSizeChild - luksHeaderSize);
+        luksDataRef.setExpectedSize(usableSizeChild - luksHeaderSize);
     }
 
     private long getLuksHeaderSize(VlmProviderObject<?> vlmDataRef)

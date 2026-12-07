@@ -395,7 +395,7 @@ public class CryptSetupCommands implements Luks
     {
         resize(
             vlmDataRef,
-            vlmDataRef.getUsableSize() * 2, // usableSize is in KiB, cryptsetup needs size in 512 byte-sectors
+            vlmDataRef.getExpectedSize() * 2, // expectedSize is in KiB, cryptsetup needs size in 512 byte-sectors
             passphrase
         );
     }

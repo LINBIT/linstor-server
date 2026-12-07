@@ -96,6 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: Fixed a deadlock when a satellite requested a resource of a node that was deleted in the meantime
 - Satellite: Fixed 'drbdadm adjust' failing permanently with "No quorum" after a node was lost while the path to a
   remaining peer changed. Connections that LINSTOR does not know are now deleted before the adjust is retried
+- Fixed incorrect allocation-size calculation for all *cache layers
+- Fixed resize for LuksLayer, CacheLayer and WritecacheLayer
 
 ## [1.36.0-beta.1] - 2026-11-16
 
