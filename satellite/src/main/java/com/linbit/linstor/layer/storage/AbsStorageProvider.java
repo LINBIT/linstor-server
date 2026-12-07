@@ -381,39 +381,38 @@ public abstract class AbsStorageProvider<
                         );
                     }
                     else
-                    if (!vlmShouldBeActive)
                     {
-                        if (vlmData.isActive())
+                        if (!vlmShouldBeActive)
                         {
-                            errorReporter.logTrace("Lv %s will be deactivated", lvId);
-                            vlmsToDeactivate.add(vlmData);
-                        }
-                        else
-                        {
-                            errorReporter.logTrace("Lv %s stays deactivated", lvId);
-                        }
-                    }
-                    else
-                    {
-                        if (vlmData.isActive())
-                        {
-                            Size sizeState = vlmData.getSizeState();
-                            Volume volume = (Volume) vlmData.getVolume();
-                            if (
-                                sizeState.equals(VlmProviderObject.Size.TOO_SMALL) ||
-                                    (volume.getFlags().isSet(Volume.Flags.RESIZE) &&
-                                    sizeState.equals(VlmProviderObject.Size.TOO_LARGE))
-                            )
+                            if (vlmData.isActive())
                             {
-                                errorReporter.logTrace(
-                                    "Lv %s will be resized. Expected size: %dkb, actual size: %dkb",
-                                    lvId,
-                                    vlmData.getExpectedSize(),
-                                    vlmData.getAllocatedSize()
-                                );
-                                vlmsToResize.add(vlmData);
+                                errorReporter.logTrace("Lv %s will be deactivated", lvId);
+                                vlmsToDeactivate.add(vlmData);
                             }
+                            else
+                            {
+                                errorReporter.logTrace("Lv %s stays deactivated", lvId);
+                            }
+                        }
+                        else if (vlmData.isActive())
+                        {
                             vlmsToCheckForRollback.add(vlmData);
+                        }
+                        // regardless if the volume is or should be active or not.
+                        Size sizeState = vlmData.getSizeState();
+                        Volume volume = (Volume) vlmData.getVolume();
+                        boolean isResizeFlagSet = volume.getFlags().isSet(Volume.Flags.RESIZE);
+                        boolean needsResize = sizeState.equals(VlmProviderObject.Size.TOO_LARGE) ||
+                            sizeState.equals(VlmProviderObject.Size.TOO_SMALL);
+                        if (isResizeFlagSet && needsResize)
+                        {
+                            errorReporter.logTrace(
+                                "Lv %s will be resized. Expected size: %dkb, actual size: %dkb",
+                                lvId,
+                                vlmData.getExpectedSize(),
+                                vlmData.getAllocatedSize()
+                            );
+                            vlmsToResize.add(vlmData);
                         }
                     }
                 }
@@ -816,9 +815,15 @@ public abstract class AbsStorageProvider<
         {
             resizeLvImpl(vlmData);
 
-            long allocatedSize = getAllocatedSize(vlmData);
-            setAllocatedSize(vlmData, allocatedSize);
-            setUsableSize(vlmData, allocatedSize);
+            if (vlmData.getDevicePath() != null)
+            {
+                // default implementation of getAllocatedSize needs a devicePath. we could/should eventually
+                // improve this - i.e. let providers that are not based on the devicePath still update the sizes
+                // in this case
+                long allocatedSize = getAllocatedSize(vlmData);
+                setAllocatedSize(vlmData, allocatedSize);
+                setUsableSize(vlmData, allocatedSize);
+            }
 
             addResizedMsg(vlmData, apiCallRc);
         }

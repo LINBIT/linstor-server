@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one where the resource is not in use
 - Prohibit resizing while NVMe initiators exist and are active
 - Prohibit resizing while BCache device is open (must be deactivated for resize)
+- Satellite no longer grows volumes automatically without the RESIZE flag. This could affect changing *cache
+  properties to use a larger device size. Before this patch the cache device grew in the next satellite cycle.
+  Now the cache devices also only grow with a regular resize operation
 
 ### Fixed
 
@@ -100,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remaining peer changed. Connections that LINSTOR does not know are now deleted before the adjust is retried
 - Fixed incorrect allocation-size calculation for all *cache layers
 - Fixed resize for LuksLayer, CacheLayer and WritecacheLayer
+- Resize is now also performed for inactive resources
 
 ## [1.36.0-beta.1] - 2026-11-16
 

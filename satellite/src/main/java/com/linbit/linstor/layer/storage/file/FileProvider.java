@@ -253,10 +253,15 @@ public class FileProvider extends AbsStorageProvider<FileInfo, FileData<Resource
             fileData.getStorageDirectory().resolve(fileData.getIdentifier()),
             fileData.getExpectedSize()
         );
-        LosetupCommands.resize(
-            extCmdFactory.create(),
-            fileData.getDevicePath()
-        );
+
+        @Nullable String devicePath = fileData.getDevicePath();
+        if (devicePath != null)
+        { // nothing to resize without a device path
+            LosetupCommands.resize(
+                extCmdFactory.create(),
+                devicePath
+            );
+        }
     }
 
     @Override

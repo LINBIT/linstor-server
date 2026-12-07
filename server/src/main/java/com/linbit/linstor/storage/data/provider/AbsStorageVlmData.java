@@ -40,7 +40,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
 
     // not persisted, not serialized, stlt only
     protected transient @Nullable String identifier;
-    protected transient boolean active;
     protected transient @Nullable Long snapshotAllocatedSize = null;
     protected transient @Nullable Long snapshotUsableSize = null;
 
@@ -64,8 +63,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
             storPoolRef,
             dbDriverRef.getStorPoolDriver()
         );
-
-        active = true; // by default
 
         transObjs = new ArrayList<>(
             // this way subclasses can still extend the list
@@ -155,19 +152,6 @@ public abstract class AbsStorageVlmData<RSC extends AbsResource<RSC>>
     {
         identifier = identifierRef;
     }
-
-    @Override
-    public void setActive(boolean activeRef)
-    {
-        active = activeRef;
-    }
-
-    @Override
-    public boolean isActive()
-    {
-        return active;
-    }
-
 
     @Override
     public String toString()

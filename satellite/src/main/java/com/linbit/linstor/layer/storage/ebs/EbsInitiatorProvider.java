@@ -461,9 +461,11 @@ public class EbsInitiatorProvider extends AbsEbsProvider<LsBlkEntry>
             SizeConv.convert(vlmDataRef.getExpectedSize(), SizeUnit.UNIT_KiB, SizeUnit.UNIT_GiB)
         );
         // also wait until local device got resized
-        final String devicePath = vlmDataRef.getDevicePath();
+        final @Nullable String devicePath = vlmDataRef.getDevicePath();
         int waitCount = WAIT_AFTER_RESIZE_COUNT;
-        boolean resized = false;
+        // if devicePath is null, we are inactive, or for any other reason we have no devicePath so there is nothing
+        // for us to check/wait for
+        boolean resized = devicePath == null;
         long entrySizeInKib = -1;
         while (waitCount > 0 && !resized)
         {

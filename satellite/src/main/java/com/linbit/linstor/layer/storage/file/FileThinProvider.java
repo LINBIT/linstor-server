@@ -64,10 +64,15 @@ public class FileThinProvider extends FileProvider
             fileData.getStorageDirectory().resolve(fileData.getIdentifier()),
             fileData.getExpectedSize()
         );
-        LosetupCommands.resize(
-            extCmdFactory.create(),
-            fileData.getDevicePath()
-        );
+
+        @Nullable String devicePath = fileData.getDevicePath();
+        if (devicePath != null)
+        { // nothing to resize without a devicePath
+            LosetupCommands.resize(
+                extCmdFactory.create(),
+                devicePath
+            );
+        }
     }
 
     @Override

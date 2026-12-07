@@ -6,7 +6,6 @@ import com.linbit.linstor.api.pojo.StorageRscPojo.EbsVlmPojo;
 import com.linbit.linstor.core.objects.AbsResource;
 import com.linbit.linstor.core.objects.AbsVolume;
 import com.linbit.linstor.core.objects.StorPool;
-import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.dbdrivers.interfaces.LayerStorageVlmDatabaseDriver;
 import com.linbit.linstor.storage.data.provider.AbsStorageVlmData;
 import com.linbit.linstor.storage.data.provider.StorageRscData;
@@ -66,18 +65,4 @@ public class EbsData<RSC extends AbsResource<RSC>>
             exists.get()
         );
     }
-
-    @Override
-    public void setAllocatedSize(long allocatedSizeRef) throws DatabaseException
-    {
-        super.setAllocatedSize(allocatedSizeRef);
-    }
-
-    @Override
-    public void setUsableSize(long usableSizeRef) throws DatabaseException
-    {
-        // TODO Auto-generated method stub
-        super.setUsableSize(usableSizeRef);
-    }
-
 }

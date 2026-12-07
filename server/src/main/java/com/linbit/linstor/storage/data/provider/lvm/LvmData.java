@@ -24,8 +24,9 @@ public class LvmData<RSC extends AbsResource<RSC>>
     extends AbsStorageVlmData<RSC> implements LvmProviderObject<RSC>
 {
     // not persisted, not serialized, stlt only
-    private transient @Nullable String volumeGroup;
-    private transient @Nullable String attributes;
+    private @Nullable String volumeGroup;
+    private @Nullable String attributes;
+    private boolean active = true; // by default
 
     public LvmData(
         AbsVolume<RSC> vlmRef,
@@ -99,6 +100,18 @@ public class LvmData<RSC extends AbsResource<RSC>>
     public void setAttributes(@Nullable String attributesRef)
     {
         attributes = attributesRef;
+    }
+
+    @Override
+    public boolean isActive()
+    {
+        return active;
+    }
+
+    @Override
+    public void setActive(boolean activeRef)
+    {
+        active = activeRef;
     }
 
     @Override
