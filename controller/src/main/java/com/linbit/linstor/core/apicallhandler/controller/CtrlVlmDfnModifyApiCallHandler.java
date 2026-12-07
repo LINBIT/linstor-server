@@ -323,6 +323,7 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
             VolumeDefinitionResizeCheckUtils.ensureSharedDataNotActiveOnMultipleNodes(vlmDfn);
             ensureAllDrbdVolumesUpToDate(vlmDfn);
             VolumeDefinitionResizeCheckUtils.ensureNoActiveNvmeInitiatorsExist(vlmDfn);
+            VolumeDefinitionResizeCheckUtils.ensureNoBcacheIsActive(vlmDfn);
 
             /*
              * If the VlmDfn will grow in size, we have to

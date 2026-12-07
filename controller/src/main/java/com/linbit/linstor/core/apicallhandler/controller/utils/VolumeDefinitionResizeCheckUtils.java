@@ -13,6 +13,7 @@ import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.VolumeDefinition;
 import com.linbit.linstor.propscon.ReadOnlyProps;
 import com.linbit.linstor.stateflags.StateFlags;
+import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
@@ -179,6 +180,38 @@ public class VolumeDefinitionResizeCheckUtils
                         .setSkipErrorReport(true)
                         .build()
                 );
+            }
+        }
+    }
+
+    /**
+     * Throws an ApiRcException if the given vlmDfn's rscDfn has at least one active BCache resource
+     */
+    public static void ensureNoBcacheIsActive(VolumeDefinition vlmDfnRef)
+    {
+        Iterator<Resource> rscIt = vlmDfnRef.getResourceDefinition().iterateResource();
+        while (rscIt.hasNext())
+        {
+            Resource rsc = rscIt.next();
+            Set<AbsRscLayerObject<Resource>> bcacheRscDataSet = LayerRscUtils.getRscDataByLayer(
+                rsc.getLayerData(),
+                DeviceLayerKind.BCACHE
+            );
+            for (AbsRscLayerObject<Resource> bcacheRscData : bcacheRscDataSet)
+            {
+                // this check should include INACTIVE state but also being on the other side of NVMe, etc...
+                if (!bcacheRscData.hasAnyPreventExecutionIgnoreReason())
+                {
+                    throw new ApiRcException(
+                        ApiCallRcImpl.entryBuilder(
+                            ApiConsts.FAIL_INVLD_RSC_STATE,
+                            "Online resizing of BCache resources is not supported."
+                        )
+                            .setCorrection("Deactivate the BCache resource first")
+                            .setSkipErrorReport(true)
+                            .build()
+                    );
+                }
             }
         }
     }
