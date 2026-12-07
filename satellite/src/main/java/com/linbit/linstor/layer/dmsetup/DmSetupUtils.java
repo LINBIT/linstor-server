@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -179,6 +180,7 @@ public class DmSetupUtils
         }
         return ret;
     }
+
     public static Set<String> list(ExtCmd extCmd, @Nullable String target) throws StorageException
     {
         Set<String> ret = new HashSet<>();
@@ -240,171 +242,43 @@ public class DmSetupUtils
         );
     }
 
-    public static void createWritecache(
-        ExtCmdFactory extCmdFactory,
-        String identifierRef,
-        String dataDevice,
-        String cacheDevice,
-        boolean isCachePmem,
-        long blockSize,
-        String writecacheArgs
-    )
-        throws StorageException
-    {
-        DmSetupUtils.create(
-            extCmdFactory,
-            identifierRef,
-            getWriteCacheTable(
-                dataDevice,
-                cacheDevice,
-                isCachePmem,
-                blockSize,
-                writecacheArgs,
-                0,
-                Commands.getDeviceSizeInSectors(extCmdFactory.create(), dataDevice)
-            )
-        );
-    }
-
     public static void create(
         ExtCmdFactory extCmdFactory,
-        String identifierRef,
-        String dmsetupTableRef
+        DmTableData dmTableDataRef
     )
         throws StorageException
     {
-        Commands.genericExecutor(
-            extCmdFactory.create(),
-            new String[]
-            {
-                "dmsetup",
-                "create",
-                identifierRef,
-                "--table",
-                dmsetupTableRef
-            },
-            "Failed to create dmsetup device, identifier: " + identifierRef + ", used table: " + dmsetupTableRef,
-            "Failed to create dmsetup device, identifier: " + identifierRef + ", used table: " + dmsetupTableRef
-        );
+        DmSetupUtils.genericTableCmd(extCmdFactory, "create", dmTableDataRef);
     }
 
-    /**
-     * <p>Generates a "table" for dmsetup as follows:<br/>
-     * <code>'{startSector} {endSector} writecache {"p" if isCachePmem else "s"} {dataDevice} {cacheDevice} {blockSize}
-     * {writecacheArgs}'</code></p>
-     * <p>Example:<br />
-     * <code>'0 1562758832 writecache p /dev/sdb /dev/pmem0 4096 2 high_watermark 10'</code></p>
-     */
-    public static String getWriteCacheTable(
-        String dataDevice,
-        String cacheDevice,
-        boolean isCachePmem,
-        long blockSize,
-        String writecacheArgs,
-        long startSector,
-        long endSector
-    )
-    {
-        return StringUtils.join(
-            " ",
-            startSector,
-            endSector,
-            "writecache",
-            isCachePmem ? "p" : "s",
-            dataDevice,
-            cacheDevice,
-            blockSize,
-            writecacheArgs == null ? "" : writecacheArgs
-        );
-    }
-
-    public static void createCache(
-        ExtCmdFactory extCmdFactory,
-        String identifierRef,
-        String dataDevice,
-        String cacheDevice,
-        String metaDevice,
-        long blockSize,
-        String feature,
-        String policy,
-        String policyArgs
-    )
+    public static void genericTableCmd(ExtCmdFactory extCmdFactoryRef, String actionRef, DmTableData dataRef)
         throws StorageException
     {
-        DmSetupUtils.create(
-            extCmdFactory,
-            identifierRef,
-            getCacheTable(
-                0L,
-                Commands.getDeviceSizeInSectors(extCmdFactory.create(), dataDevice),
-                dataDevice,
-                cacheDevice,
-                metaDevice,
-                blockSize,
-                feature,
-                policy,
-                policyArgs
-            )
-        );
-    }
-
-    public static void reload(
-        ExtCmdFactory extCmdFactoryRef,
-        String identifierRef,
-        String dmsetupTableRef
-    )
-        throws StorageException
-    {
+        final String dmsetupTable = dataRef.renderTable();
+        final String errorMsg = "Failed to " + actionRef + " dmsetup device, identifier: " + dataRef.identifier() +
+            ", used table: " + dmsetupTable;
         Commands.genericExecutor(
             extCmdFactoryRef.create(),
             new String[]
             {
                 "dmsetup",
-                "reload",
-                identifierRef,
-                "--table",
-                dmsetupTableRef
+                actionRef,
+                dataRef.identifier(),
+                "--table", dmsetupTable
             },
-            "Failed to reload dmsetup device, identifier: " + identifierRef + ", used table: " + dmsetupTableRef,
-            "Failed to reload dmsetup device, identifier: " + identifierRef + ", used table: " + dmsetupTableRef
+            errorMsg,
+            errorMsg
         );
     }
 
-    /**
-     * <p>Generates a "table" for dmsetup as follows:<br/>
-     * <code>'{startSector} {endSector} cache {metaDevice} {cacheDevice} {dataDevice} {blockSize}
-     * 1 {feature} {policy} {policyArgs}'</code></p>
-     * <p>Example:<br />
-     * <code>'0 2105344 cache /dev/scratch/rsc.dmcache_meta_00000 /dev/scratch/rsc.dmcache_cache_00000
-     * /dev/scratch/rsc_00000 4096 1 writeback smq 0 '</code></p>
-     */
-    public static String getCacheTable(
-        long startSector,
-        long endSector,
-        String dataDevice,
-        String cacheDevice,
-        String metaDevice,
-        long blockSize,
-        @Nullable String feature,
-        @Nullable String policy,
-        String... policyArgs
+    public static void reload(
+        ExtCmdFactory extCmdFactoryRef,
+        DmTableData dmTableDataRef
     )
+        throws StorageException
     {
-        return StringUtils.join(
-            " ",
-            startSector,
-            endSector,
-            "cache",
-            metaDevice,
-            cacheDevice,
-            dataDevice,
-            blockSize,
-            feature == null ? "0" : "1 " + feature,
-            policy == null ? "" : policy,
-            policyArgs == null || policyArgs.length == 0 ?
-                "0" :
-                policyArgs.length + " " + StringUtils.join(" ", policyArgs)
-        );
+        DmSetupUtils.genericTableCmd(extCmdFactoryRef, "reload", dmTableDataRef);
+        DmSetupUtils.resume(extCmdFactoryRef.create(), dmTableDataRef.identifier());
     }
 
     public static boolean isSuspended(
@@ -582,6 +456,92 @@ public class DmSetupUtils
         catch (IOException ioExc)
         {
             throw new ExtCmdFailedException(cmd, ioExc);
+        }
+    }
+
+    public interface DmTableData
+    {
+        String identifier();
+
+        String renderTable();
+    }
+
+    public record DmWriteCacheData(
+        String identifier,
+        long startSector,
+        long endSector,
+        boolean isCachePmem,
+        String dataDevice,
+        String cacheDevice,
+        long blockSize,
+        @Nullable String additionalOptions
+    )
+        implements DmTableData
+    {
+        /**
+         * <p>Generates a "table" for dmsetup as follows:<br/>
+         * <code>'{startSector} {endSector} writecache {"p" if isCachePmem else "s"} {dataDevice} {cacheDevice}
+         * {blockSize} {writecacheArgs}'</code></p>
+         * <p>Example:<br />
+         * <code>'0 1562758832 writecache p /dev/sdb /dev/pmem0 4096 2 high_watermark 10'</code></p>
+         */
+        @Override
+        public String renderTable()
+        {
+            return StringUtils.join(
+                " ",
+                startSector,
+                endSector,
+                "writecache",
+                isCachePmem ? "p" : "s",
+                dataDevice,
+                cacheDevice,
+                blockSize,
+                additionalOptions == null ? "" : additionalOptions
+            );
+        }
+    }
+
+    public record DmCacheData(
+        String identifier,
+        long startSector,
+        long endSector,
+        String dataDevice,
+        String cacheDevice,
+        String metaDevice,
+        long blockSize,
+        @Nullable String feature,
+        @Nullable String policy,
+        @Nullable List<String> policyList
+    )
+        implements DmTableData
+    {
+        /**
+         * <p>Generates a "table" for dmsetup as follows:<br/>
+         * <code>'{startSector} {endSector} cache {metaDevice} {cacheDevice} {dataDevice} {blockSize}
+         * 1 {feature} {policy} {policyArgs}'</code></p>
+         * <p>Example:<br />
+         * <code>'0 2105344 cache /dev/scratch/rsc.dmcache_meta_00000 /dev/scratch/rsc.dmcache_cache_00000
+         * /dev/scratch/rsc_00000 4096 1 writeback smq 0 '</code></p>
+         */
+        @Override
+        public String renderTable()
+        {
+            return StringUtils.join(
+                " ",
+                startSector,
+                endSector,
+                "cache",
+                metaDevice,
+                cacheDevice,
+                dataDevice,
+                blockSize,
+                feature == null ? "0" : "1 " + feature,
+                policy == null ? "" : policy,
+                policyList == null || policyList.isEmpty() ?
+                    "0" :
+                    policyList.size() + " " + StringUtils.join(" ", policyList)
+            );
         }
     }
 }

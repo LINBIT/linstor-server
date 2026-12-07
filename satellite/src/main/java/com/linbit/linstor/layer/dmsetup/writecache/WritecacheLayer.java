@@ -37,6 +37,7 @@ import com.linbit.linstor.storage.data.adapter.writecache.WritecacheVlmData;
 import com.linbit.linstor.storage.interfaces.categories.resource.AbsRscLayerObject;
 import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObject;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
+import com.linbit.linstor.storage.utils.Commands;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
 import com.linbit.utils.ShellUtils;
 
@@ -383,14 +384,18 @@ public class WritecacheLayer implements DeviceLayer
                         String dmsetupOptsStr = dmsetupOptsSb.toString();
                         int dmsetupOpsCounts = ShellUtils.shellSplit(dmsetupOptsStr).size();
 
-                        DmSetupUtils.createWritecache(
+                        DmSetupUtils.create(
                             extCmdFactory,
-                            vlmData.getIdentifier(),
-                            dataChild.getDevicePath(),
-                            cacheChild.getDevicePath(),
-                            considerCacheAsPmem,
-                            4096,
-                            dmsetupOpsCounts + " " + dmsetupOptsStr
+                            new DmSetupUtils.DmWriteCacheData(
+                                vlmData.getIdentifier(),
+                                0L,
+                                Commands.getDeviceSizeInSectors(extCmdFactory.create(), dataChild.getDevicePath()),
+                                considerCacheAsPmem,
+                                dataChild.getDevicePath(),
+                                cacheChild.getDevicePath(),
+                                4096,
+                                dmsetupOpsCounts + " " + dmsetupOptsStr
+                            )
                         );
 
                         vlmData.setDevicePath(

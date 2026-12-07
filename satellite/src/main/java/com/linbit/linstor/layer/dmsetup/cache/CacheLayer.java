@@ -32,6 +32,7 @@ import com.linbit.linstor.layer.ReadOnlySnapshotHandle;
 import com.linbit.linstor.layer.cache.CacheLayerSizeCalculator;
 import com.linbit.linstor.layer.dmsetup.CacheFlushUtils;
 import com.linbit.linstor.layer.dmsetup.DmSetupUtils;
+import com.linbit.linstor.layer.dmsetup.DmSetupUtils.DmCacheData;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.propscon.Props;
@@ -204,8 +205,7 @@ public class CacheLayer implements DeviceLayer
             }
             DmSetupUtils.reload(
                 extCmdFactory,
-                cacheDevIdentifier,
-                getDmSetupTable(cacheVlmData, OverridePolicy.CLEANER, endSector)
+                getDmCacheData(cacheVlmData, OverridePolicy.CLEANER, endSector)
             );
             // for some reason "cleaner" policy only starts working when we also resume-io...
             DmSetupUtils.suspendIo(errorReporter, extCmdFactory, cacheVlmData, false, null);
@@ -271,12 +271,7 @@ public class CacheLayer implements DeviceLayer
         return ret;
     }
 
-    private String getDmSetupTable(CacheVlmData<Resource> cacheVlmDataRef) throws StorageException
-    {
-        return getDmSetupTable(cacheVlmDataRef, OverridePolicy.DEFAULT, null);
-    }
-
-    private String getDmSetupTable(
+    private DmCacheData getDmCacheData(
         CacheVlmData<Resource> cacheVlmDataRef,
         OverridePolicy overridePolicyRef,
         @Nullable Long endSectorRef
@@ -317,7 +312,8 @@ public class CacheLayer implements DeviceLayer
                 }
                 default -> throw new ImplementationError("unexpected overridePolicy:" + overridePolicyRef);
             }
-            return DmSetupUtils.getCacheTable(
+            return new DmSetupUtils.DmCacheData(
+                cacheVlmDataRef.getIdentifier(),
                 0L,
                 endSectorRef == null ?
                     Commands.getDeviceSizeInSectors(extCmdFactory.create(), dataDevice) :
@@ -327,7 +323,8 @@ public class CacheLayer implements DeviceLayer
                 Objects.requireNonNull(cacheVlmDataRef.getMetaDevice()),
                 getBlocksize(vlm),
                 feature,
-                policy
+                policy,
+                null
             );
         }
         catch (NullPointerException npe)
@@ -353,8 +350,7 @@ public class CacheLayer implements DeviceLayer
             CacheVlmData<Resource> cacheVlmData = (CacheVlmData<Resource>) vlmData;
             DmSetupUtils.reload(
                 extCmdFactory,
-                cacheVlmData.getIdentifier(),
-                getDmSetupTable(cacheVlmData, OverridePolicy.DEFAULT, null)
+                getDmCacheData(cacheVlmData, OverridePolicy.DEFAULT, null)
             );
             DmSetupUtils.suspendIo(errorReporter, extCmdFactory, vlmData, false, null);
         }
@@ -461,7 +457,7 @@ public class CacheLayer implements DeviceLayer
                             vlmData.getChildBySuffix(RscLayerSuffixes.SUFFIX_CACHE_META).getDevicePath()
                         );
 
-                        DmSetupUtils.create(extCmdFactory, vlmData.getIdentifier(), getDmSetupTable(vlmData));
+                        DmSetupUtils.create(extCmdFactory, getDmCacheData(vlmData, OverridePolicy.DEFAULT, null));
 
                         vlmData.setDevicePath(String.format(FORMAT_DEV_PATH, vlmData.getIdentifier()));
                         vlmData.setExists(true);
