@@ -54,9 +54,6 @@ import com.linbit.utils.Base64;
 import com.linbit.utils.PairNonNull;
 import com.linbit.utils.TimeUtils;
 
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlVlmDfnApiCallHandler.getVlmDfnDescriptionInline;
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlVlmDfnApiCallHandler.makeVlmDfnContext;
-
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
@@ -77,6 +74,9 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import reactor.core.publisher.Flux;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlVlmDfnApiCallHandler.getVlmDfnDescriptionInline;
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlVlmDfnApiCallHandler.makeVlmDfnContext;
 
 @Singleton
 public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionListener
@@ -322,6 +322,7 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
             VolumeDefinitionResizeCheckUtils.ensureNoThickLvmSnapshots(vlmDfn);
             VolumeDefinitionResizeCheckUtils.ensureSharedDataNotActiveOnMultipleNodes(vlmDfn);
             ensureAllDrbdVolumesUpToDate(vlmDfn);
+            VolumeDefinitionResizeCheckUtils.ensureNoActiveNvmeInitiatorsExist(vlmDfn);
 
             /*
              * If the VlmDfn will grow in size, we have to

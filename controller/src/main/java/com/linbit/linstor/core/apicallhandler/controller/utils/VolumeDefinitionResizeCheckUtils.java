@@ -12,6 +12,7 @@ import com.linbit.linstor.core.objects.SnapshotVolume;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.objects.VolumeDefinition;
 import com.linbit.linstor.propscon.ReadOnlyProps;
+import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.layer.LayerRscUtils;
@@ -136,7 +137,6 @@ public class VolumeDefinitionResizeCheckUtils
 
     /**
      * Throws an ApiRcException if the given vlmDfn's rscDfn has the "DrbdOption/ExactSize" property set to true
-     *
      */
     public static void ensureExactSizeIsUnset(VolumeDefinition vlmDfnRef)
     {
@@ -154,6 +154,32 @@ public class VolumeDefinitionResizeCheckUtils
                     true
                 )
             );
+        }
+    }
+
+    /**
+     * Throws an ApiRcException if the given vlmDfn's rscDfn has at least one active NVMe initiator resource
+     */
+    public static void ensureNoActiveNvmeInitiatorsExist(VolumeDefinition vlmDfnRef)
+    {
+        Iterator<Resource> rscIt = vlmDfnRef.getResourceDefinition().iterateResource();
+        while (rscIt.hasNext())
+        {
+            Resource rsc = rscIt.next();
+            StateFlags<Resource.Flags> rscFlags = rsc.getStateFlags();
+            if (rscFlags.isSet(Resource.Flags.NVME_INITIATOR) &&
+                !rscFlags.isSet(Resource.Flags.INACTIVE))
+            {
+                throw new ApiRcException(
+                    ApiCallRcImpl.entryBuilder(
+                        ApiConsts.FAIL_EXISTS_NVME_INITIATOR_PER_RSC_DFN,
+                        "When resizing an NVMe resource, no active NVMe initiators are allowed!"
+                    )
+                        .setCorrection("Delete or deactivate the NVMe initiators first")
+                        .setSkipErrorReport(true)
+                        .build()
+                );
+            }
         }
     }
 

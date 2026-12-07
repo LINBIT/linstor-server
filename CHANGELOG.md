@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configured (GitHub #595)
 - Snapshot: A CBT session can be started without a node; LINSTOR then picks a node holding the snapshot, preferably
   one where the resource is not in use
+- Prohibit resizing while NVMe initiators exist and are active
 
 ### Fixed
 
