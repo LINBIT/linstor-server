@@ -13,6 +13,7 @@ import com.linbit.linstor.api.ApiCallRcImpl;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.prop.LinStorObject;
 import com.linbit.linstor.core.BackupInfoManager;
+import com.linbit.linstor.core.SharedResourceManager;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlPropsHelper.PropertyChangedListener;
 import com.linbit.linstor.core.apicallhandler.controller.helpers.EncryptionHelper;
@@ -98,6 +99,7 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
     private final Provider<PropsChangedListenerBuilder> propsChangeListenerBuilder;
     private final EncryptionHelper encHelper;
     private final LayerSizeHelper layerSizeHelper;
+    private final SharedResourceManager sharedRscMgr;
 
     @Inject
     CtrlVlmDfnModifyApiCallHandler(
@@ -113,7 +115,8 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
         Provider<PropsChangedListenerBuilder> propsChangeListenerBuilderRef,
         EncryptionHelper encryptionHelperRef,
         ErrorReporter errorReporterRef,
-        LayerSizeHelper layerSizeHelperRef
+        LayerSizeHelper layerSizeHelperRef,
+        SharedResourceManager sharedRscMgrRef
     )
     {
         scopeRunner = scopeRunnerRef;
@@ -129,6 +132,7 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
         encHelper = encryptionHelperRef;
         errorReporter = errorReporterRef;
         layerSizeHelper = layerSizeHelperRef;
+        sharedRscMgr = sharedRscMgrRef;
     }
 
     @Override
@@ -833,8 +837,12 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
             {
                 Volume vlm = vlmIter.next();
 
-                markVlmResize(vlm);
-                nodeNames.add(vlm.getAbsResource().getNode().getName());
+                Resource rsc = vlm.getAbsResource();
+                if (isRscActiveOrAllSharedRscsInactive(rsc))
+                {
+                    markVlmResize(vlm);
+                }
+                nodeNames.add(rsc.getNode().getName());
             }
 
             ctrlTransactionHelper.commit();
@@ -853,6 +861,27 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
         }
 
         return flux;
+    }
+
+    /**
+     * Returns {@code true} iff the given resource is active <i>or</i> all shared resources the given resource is part
+     * of are inactive.
+     */
+    private boolean isRscActiveOrAllSharedRscsInactive(Resource rscRef)
+    {
+        boolean ret = true;
+        if (rscRef.getStateFlags().isSet(Resource.Flags.INACTIVE))
+        {
+            for (Resource sharedRsc : sharedRscMgr.getSharedResources(rscRef))
+            {
+                if (!sharedRsc.getStateFlags().isSet(Resource.Flags.INACTIVE))
+                {
+                    ret = false;
+                    break;
+                }
+            }
+        }
+        return ret;
     }
 
     private boolean isDrbdDiskful(Volume vlm)

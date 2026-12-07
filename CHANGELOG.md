@@ -104,6 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed incorrect allocation-size calculation for all *cache layers
 - Fixed resize for LuksLayer, CacheLayer and WritecacheLayer
 - Resize is now also performed for inactive resources
+- Only enable RESIZE flag on an inactive shared resource if all shared resources are inactive
 
 ## [1.36.0-beta.1] - 2026-11-16
 
