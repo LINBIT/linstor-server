@@ -710,9 +710,10 @@ public class LvmProvider
     }
 
     @Override
-    protected void deleteLvImpl(LvmData<Resource> vlmData, String oldLvmId)
+    protected void deleteLvImpl(LvmData<Resource> vlmData)
         throws StorageException, DatabaseException
     {
+        String oldLvmId = asLvIdentifier(vlmData);
         /*
          * The devicePath can be null either when cleaning up a failed clone (cloning might still be set,
          * which prevents the devicePath from being set) or if the resource is inactive,
@@ -843,7 +844,7 @@ public class LvmProvider
     }
 
     @Override
-    protected void deactivateLvImpl(LvmData<Resource> vlmDataRef, String ignoredLvIdRef)
+    protected void deactivateLvImpl(LvmData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         deactivateLv(vlmDataRef.getVolumeGroup(), vlmDataRef.getIdentifier());

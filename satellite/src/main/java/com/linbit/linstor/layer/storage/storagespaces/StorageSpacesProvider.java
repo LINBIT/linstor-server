@@ -213,7 +213,7 @@ public class StorageSpacesProvider extends AbsStorageProvider<StorageSpacesInfo,
     }
 
     @Override
-    protected void deleteLvImpl(StorageSpacesData<Resource> vlmData, String oldLvmId)
+    protected void deleteLvImpl(StorageSpacesData<Resource> vlmData)
         throws StorageException, DatabaseException
     {
         WmiHelper.run(extCmdFactory, new String[] { "virtual-disk", "delete", vlmData.getIdentifier() });
@@ -531,7 +531,7 @@ public class StorageSpacesProvider extends AbsStorageProvider<StorageSpacesInfo,
     }
 
     @Override
-    protected void deactivateLvImpl(StorageSpacesData<Resource> vlmDataRef, String lvIdRef)
+    protected void deactivateLvImpl(StorageSpacesData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         throw new StorageException("deactivateLvImpl not implemented",

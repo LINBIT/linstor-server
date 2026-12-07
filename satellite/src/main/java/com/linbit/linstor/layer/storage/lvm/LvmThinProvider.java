@@ -153,9 +153,10 @@ public class LvmThinProvider extends LvmProvider implements ProbeVlmStorageProvi
     }
 
     @Override
-    protected void deleteLvImpl(LvmData<Resource> lvmVlmData, String oldLvmId)
+    protected void deleteLvImpl(LvmData<Resource> lvmVlmData)
         throws StorageException, DatabaseException
     {
+        String oldLvmId = asLvIdentifier(lvmVlmData);
         discardBeforeDeleteIfEnabled(lvmVlmData, lvmVlmData.getVolumeGroup(), oldLvmId);
         LvmUtils.execWithRetry(
             extCmdFactory,

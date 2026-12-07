@@ -499,14 +499,14 @@ public class EbsInitiatorProvider extends AbsEbsProvider<LsBlkEntry>
     }
 
     @Override
-    protected void deleteLvImpl(EbsData<Resource> vlmDataRef, String lvIdRef)
+    protected void deleteLvImpl(EbsData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         disconnect(vlmDataRef);
     }
 
     @Override
-    protected void deactivateLvImpl(EbsData<Resource> vlmDataRef, String lvIdRef)
+    protected void deactivateLvImpl(EbsData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         disconnect(vlmDataRef);

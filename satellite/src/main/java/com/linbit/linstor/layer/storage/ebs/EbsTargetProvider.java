@@ -501,7 +501,7 @@ public class EbsTargetProvider extends AbsEbsProvider<com.amazonaws.services.ec2
     }
 
     @Override
-    protected void deleteLvImpl(EbsData<Resource> vlmDataRef, String lvIdRef)
+    protected void deleteLvImpl(EbsData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         AmazonEC2 client = getClient(vlmDataRef.getStorPool());
@@ -514,7 +514,7 @@ public class EbsTargetProvider extends AbsEbsProvider<com.amazonaws.services.ec2
     }
 
     @Override
-    protected void deactivateLvImpl(EbsData<Resource> vlmDataRef, String lvIdRef)
+    protected void deactivateLvImpl(EbsData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         // noop

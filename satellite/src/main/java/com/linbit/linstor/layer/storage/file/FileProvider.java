@@ -260,11 +260,12 @@ public class FileProvider extends AbsStorageProvider<FileInfo, FileData<Resource
     }
 
     @Override
-    protected void deleteLvImpl(FileData<Resource> fileData, String oldId)
+    protected void deleteLvImpl(FileData<Resource> fileData)
         throws StorageException, DatabaseException
     {
         String devicePath = fileData.getDevicePath();
         Path storageDirectory = fileData.getStorageDirectory();
+        String oldId = asLvIdentifier(fileData);
 
         if (true)
         {
@@ -321,7 +322,7 @@ public class FileProvider extends AbsStorageProvider<FileInfo, FileData<Resource
     }
 
     @Override
-    protected void deactivateLvImpl(FileData<Resource> vlmDataRef, String lvIdRef)
+    protected void deactivateLvImpl(FileData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         // noop, not supported

@@ -39,8 +39,6 @@ import com.linbit.linstor.storage.interfaces.categories.resource.VlmProviderObje
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.utils.StringUtils;
 
-import static com.linbit.linstor.layer.storage.spdk.utils.SpdkUtils.SPDK_PATH_PREFIX;
-
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -49,6 +47,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import static com.linbit.linstor.layer.storage.spdk.utils.SpdkUtils.SPDK_PATH_PREFIX;
 
 public abstract class AbsSpdkProvider<T> extends AbsStorageProvider<LvsInfo, SpdkData<Resource>, SpdkData<Snapshot>>
 {
@@ -238,9 +238,10 @@ public abstract class AbsSpdkProvider<T> extends AbsStorageProvider<LvsInfo, Spd
     }
 
     @Override
-    protected void deleteLvImpl(SpdkData<Resource> vlmData, String oldSpdkId)
+    protected void deleteLvImpl(SpdkData<Resource> vlmData)
         throws StorageException, DatabaseException
     {
+        String oldSpdkId = asLvIdentifier(vlmData);
         vlmData.setExists(false);
 
         // SPDK by default wipes a lvol bdev during deletion, unless this option was disabled in lvol store
@@ -258,7 +259,7 @@ public abstract class AbsSpdkProvider<T> extends AbsStorageProvider<LvsInfo, Spd
     }
 
     @Override
-    protected void deactivateLvImpl(SpdkData<Resource> vlmDataRef, String lvIdRef)
+    protected void deactivateLvImpl(SpdkData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         // noop, not supported

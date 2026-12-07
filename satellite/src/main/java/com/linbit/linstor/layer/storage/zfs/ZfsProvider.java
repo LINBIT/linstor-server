@@ -419,7 +419,7 @@ public class ZfsProvider
     }
 
     @Override
-    protected void deleteLvImpl(ZfsData<Resource> vlmData, String ignored)
+    protected void deleteLvImpl(ZfsData<Resource> vlmData)
         throws StorageException, DatabaseException
     {
         delete(vlmData, ZfsVolumeType.VOLUME);
@@ -596,7 +596,7 @@ public class ZfsProvider
     }
 
     @Override
-    protected void deactivateLvImpl(ZfsData<Resource> vlmDataRef, String lvIdRef)
+    protected void deactivateLvImpl(ZfsData<Resource> vlmDataRef)
         throws StorageException, DatabaseException
     {
         // noop, not supported

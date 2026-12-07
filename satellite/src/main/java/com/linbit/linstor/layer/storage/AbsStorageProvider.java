@@ -819,14 +819,12 @@ public abstract class AbsStorageProvider<
     {
         for (LAYER_DATA vlmData : vlmsToDelete)
         {
-            String lvId = asLvIdentifier(vlmData);
-
             if (stltConfigAccessor.useDmStats() && updateDmStats())
             {
                 DmStatCommands.delete(extCmdFactory.create(), vlmData.getDevicePath());
             }
 
-            deleteLvImpl(vlmData, lvId);
+            deleteLvImpl(vlmData);
 
             if (!vlmData.getVolume().getAbsResource().getStateFlags().isSet(
                 Resource.Flags.DISK_REMOVING)
@@ -842,15 +840,13 @@ public abstract class AbsStorageProvider<
     {
         for (LAYER_DATA vlmData : vlmsToDeactivate)
         {
-            String lvId = asLvIdentifier(vlmData);
-
             if (stltConfigAccessor.useDmStats() && updateDmStats())
             {
                 // although we do not DELETE the volume, the device (path) will be gone
                 DmStatCommands.delete(extCmdFactory.create(), vlmData.getDevicePath());
             }
 
-            deactivateLvImpl(vlmData, lvId);
+            deactivateLvImpl(vlmData);
 
             if (!vlmData.getVolume().getAbsResource().getStateFlags().isSet(
                 Resource.Flags.DISK_REMOVING)
@@ -2190,10 +2186,10 @@ public abstract class AbsStorageProvider<
     protected abstract void resizeLvImpl(LAYER_DATA vlmData)
         throws StorageException, DatabaseException;
 
-    protected abstract void deleteLvImpl(LAYER_DATA vlmData, String lvId)
+    protected abstract void deleteLvImpl(LAYER_DATA vlmData)
         throws StorageException, DatabaseException;
 
-    protected abstract void deactivateLvImpl(LAYER_DATA vlmData, String lvId)
+    protected abstract void deactivateLvImpl(LAYER_DATA vlmData)
         throws StorageException, DatabaseException;
 
     protected String asLvIdentifier(LAYER_DATA vlmData)
