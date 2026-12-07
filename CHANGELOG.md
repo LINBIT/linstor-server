@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ApiCallRc, like on all other endpoints
 - make-available with auto_manage_dual_primary now waits up to 60 seconds until the live migration target is connected
   to the source's diskful peers, and fails otherwise
+- Resources that are created with --inactive now also get deactivated right after being created if the provider
+  supports deactivation
 
 ### Fixed
 

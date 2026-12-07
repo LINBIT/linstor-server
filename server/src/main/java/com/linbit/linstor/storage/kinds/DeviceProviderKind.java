@@ -30,7 +30,8 @@ public enum DeviceProviderKind
         true, // very thin :)
         true, // no disk, nothing to worry about
         true, // implicit
-        new DisklessDriverKind() // compatibility - will be removed
+        new DisklessDriverKind(), // compatibility - will be removed
+        false
     ),
     LVM(
         true,
@@ -43,6 +44,7 @@ public enum DeviceProviderKind
         true,
         true,
         new LvmDriverKind(),
+        true,
         ExtTools.LVM
     ),
     LVM_THIN(
@@ -56,6 +58,7 @@ public enum DeviceProviderKind
         false,
         true,
         new LvmThinDriverKind(),
+        true,
         ExtTools.LVM_THIN
     ),
     ZFS(
@@ -69,6 +72,7 @@ public enum DeviceProviderKind
         false,
         true,
         new ZfsDriverKind(),
+        false,
         ExtTools.ZFS_KMOD, ExtTools.ZFS_UTILS
     ),
     ZFS_THIN(
@@ -82,6 +86,7 @@ public enum DeviceProviderKind
         false,
         true,
         new ZfsThinDriverKind(),
+        false,
         ExtTools.ZFS_KMOD, ExtTools.ZFS_UTILS
     ),
     FILE(
@@ -95,6 +100,7 @@ public enum DeviceProviderKind
         false,
         false,  // might be technically possible but FILE is more for quick testing, so skip for now
         new FileDriverKind(),
+        false,
         ExtTools.LOSETUP
     ),
     FILE_THIN(
@@ -108,6 +114,7 @@ public enum DeviceProviderKind
         false,
         false,
         new FileThinDriverKind(),
+        false,
         ExtTools.LOSETUP
     ),
     SPDK(
@@ -121,6 +128,7 @@ public enum DeviceProviderKind
         false,
         false,
         new SpdkDriverKind(),
+        false,
         ExtTools.SPDK
     ),
     REMOTE_SPDK(
@@ -133,7 +141,8 @@ public enum DeviceProviderKind
         false,
         true,
         false,
-        new RemoteSpdkDriverKind()
+        new RemoteSpdkDriverKind(),
+        false
     ),
     EBS_INIT(
         false,
@@ -145,7 +154,8 @@ public enum DeviceProviderKind
         false,
         false,
         false,
-        new EbsInitiatorDriverKind()
+        new EbsInitiatorDriverKind(),
+        true
     ),
     EBS_TARGET(
         true,
@@ -157,7 +167,8 @@ public enum DeviceProviderKind
         false,
         false,
         false,
-        new EbsTargetDriverKind()
+        new EbsTargetDriverKind(),
+        false
     ),
     STORAGE_SPACES( /* Microsoft storage spaces, Windows only */
         false,  /* snapshots currently not implemented */
@@ -171,6 +182,7 @@ public enum DeviceProviderKind
         false,
         false,
         new StorageSpacesKind(),
+        false,
         ExtTools.STORAGE_SPACES
     ),
     STORAGE_SPACES_THIN( /* Microsoft storage spaces, Windows only */
@@ -185,6 +197,7 @@ public enum DeviceProviderKind
         false,
         false,
         new StorageSpacesThinKind(),
+        false,
         ExtTools.STORAGE_SPACES
     ),
     FAIL_BECAUSE_NOT_A_VLM_PROVIDER_BUT_A_VLM_LAYER(
@@ -197,7 +210,8 @@ public enum DeviceProviderKind
         false,
         false,
         false,
-        null
+        null,
+        false
     // no startup verifications, should always trigger an error anyways :)
     );
 
@@ -216,6 +230,7 @@ public enum DeviceProviderKind
     private final boolean isCloneSupported;
     @Deprecated
     private final @Nullable StorageDriverKind storageDriverKind;
+    private final boolean isDeactivateSupported;
     private final ExtTools[] startupVerifications;
 
     DeviceProviderKind(
@@ -229,6 +244,7 @@ public enum DeviceProviderKind
         boolean isSharedVolumeSupportedRef,
         boolean isCloneSupportedRef,
         @Nullable StorageDriverKind storageDriverKindRef,
+        boolean isDeactivateSupportedRef,
         ExtTools... startupVerificationsRef
     )
     {
@@ -242,6 +258,7 @@ public enum DeviceProviderKind
         isSharedVolumeSupported = isSharedVolumeSupportedRef;
         isCloneSupported = isCloneSupportedRef;
         storageDriverKind = storageDriverKindRef;
+        isDeactivateSupported = isDeactivateSupportedRef;
         startupVerifications = startupVerificationsRef;
     }
 
@@ -289,6 +306,11 @@ public enum DeviceProviderKind
     public @Nullable StorageDriverKind getStorageDriverKind()
     {
         return storageDriverKind;
+    }
+
+    public boolean isDeactivateSupported()
+    {
+        return isDeactivateSupported;
     }
 
     public ExtTools[] getExtToolDependencies()

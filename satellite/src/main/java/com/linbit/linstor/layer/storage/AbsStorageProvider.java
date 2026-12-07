@@ -723,6 +723,16 @@ public abstract class AbsStorageProvider<
                 postCreate(vlmData, !(sourceSnapVlm != null) && kind.hasBackingDevice());
             }
 
+            StateFlags<Resource.Flags> rscFlags = vlmData.getRscLayerObject().getAbsResource().getStateFlags();
+            boolean vlmShouldBeActive = rscFlags.isUnset(Resource.Flags.INACTIVE);
+            // do not ask vlmData.isActive() since that is always false for just created vlms
+            if (!vlmShouldBeActive && kind.isDeactivateSupported() && !cloneVolume)
+            {
+                // deactivate the LV only after postCreate (if it was executed at all), since
+                // wipeFS still has to run even if we create the resource with the --inactive option
+                deactivateVolumes(Collections.singletonList(vlmData), apiCallRc);
+            }
+
             addCreatedMsg(vlmData, apiCallRc);
         }
     }
