@@ -499,18 +499,17 @@ public class BalanceResources
      */
     public Pair<Integer, Integer> balanceResources(long timeoutSecs)
     {
-        if (isRunning.get())
+        if (!isRunning.compareAndSet(false, true))
         {
             log.logWarning("BalanceResources is currently running early exit;");
             return new Pair<>(0, 0);
         }
 
-        isRunning.set(true);
         try
         {
             return planAndRun(timeoutSecs);
         }
-        catch (RuntimeException exc)
+        catch (RuntimeException | Error exc)
         {
             // planning failed before the flux was subscribed, so doFinally below never runs
             isRunning.set(false);
