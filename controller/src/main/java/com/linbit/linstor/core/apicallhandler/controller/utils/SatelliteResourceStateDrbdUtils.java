@@ -64,7 +64,7 @@ public class SatelliteResourceStateDrbdUtils
                         ret = true;
                         for (SatelliteVolumeState stltVlmStates : vlmStates)
                         {
-                            if (!stltVlmStates.getDiskState().equalsIgnoreCase("uptodate"))
+                            if (!"uptodate".equalsIgnoreCase(stltVlmStates.getDiskState()))
                             {
                                 ret = false;
                                 break;

@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Controller: Resource balancing no longer crashes on a missing disk state or stays disabled after a planning
+  exception until the controller is restarted (GitHub #597)
 - The resource file in the ErrorReport of a failed `drbdadm adjust` no longer shows the DRBD shared secret
 - A failed request that had set new properties no longer leaves an empty node connection behind until restart
 - REST: a clone request with an invalid JSON body is now answered with an error instead of not at all

@@ -499,13 +499,26 @@ public class BalanceResources
      */
     public Pair<Integer, Integer> balanceResources(long timeoutSecs)
     {
-        if (isRunning.get())
+        if (!isRunning.compareAndSet(false, true))
         {
             log.logWarning("BalanceResources is currently running early exit;");
             return new Pair<>(0, 0);
         }
 
-        isRunning.set(true);
+        try
+        {
+            return planAndRun(timeoutSecs);
+        }
+        catch (RuntimeException | Error exc)
+        {
+            // planning failed before the flux was subscribed, so doFinally below never runs
+            isRunning.set(false);
+            throw exc;
+        }
+    }
+
+    private Pair<Integer, Integer> planAndRun(long timeoutSecs)
+    {
         int deletedRscCount = 0;
         var adjustRscDfns = new ArrayList<ResourceDefinition>();
         Flux<ApiCallRc> flux = Flux.empty();
@@ -576,7 +589,7 @@ public class BalanceResources
                     new PeerTask("BalanceResourceTask")))
             )
             .timeout(Duration.ofSeconds(timeoutSecs))
-            .doOnTerminate(() -> isRunning.set(false))
+            .doFinally(ignoredSignal -> isRunning.set(false))
             .subscribe(ignoredResults -> { }, log::reportError);
 
         return new Pair<>(adjustRscDfns.size(), deletedRscCount);

@@ -1,6 +1,10 @@
 package com.linbit.linstor.satellitestate;
 
 import com.linbit.linstor.annotation.Nullable;
+import com.linbit.linstor.core.identifier.VolumeNumber;
+import com.linbit.linstor.layer.drbd.drbdstate.DiskState;
+import com.linbit.linstor.layer.drbd.drbdstate.ReplState;
+import com.linbit.utils.PairNonNull;
 
 import org.junit.Test;
 
@@ -49,5 +53,20 @@ public class SatelliteResourceStateTest
         SatelliteResourceState state = new SatelliteResourceState();
         state.setOpen(true);
         assertThat(new SatelliteResourceState(state).isOpen()).isTrue();
+    }
+
+    @Test
+    public void volumeWithoutDiskStateIsNotUpToDate() throws Exception
+    {
+        SatelliteResourceState state = new SatelliteResourceState();
+        state.setOnVolume(
+            new VolumeNumber(0),
+            SatelliteVolumeState::setReplicationState,
+            new PairNonNull<>("peer", ReplState.ESTABLISHED)
+        );
+        assertThat(state.allVolumesUpToDate()).isFalse();
+
+        state.setOnVolume(new VolumeNumber(0), SatelliteVolumeState::setDiskState, DiskState.UP_TO_DATE.toString());
+        assertThat(state.allVolumesUpToDate()).isTrue();
     }
 }
