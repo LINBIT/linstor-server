@@ -43,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Toggle-disk into a shared storage pool already used on another node is now rejected while the resource is in
   use, instead of being half applied
 - make-available with auto_manage_dual_primary no longer leaves the connection between the migration source and a
-  reactivated target StandAlone
+  reactivated or new target StandAlone
 - Fixed an ImplementationError about a mismatching RscLayerId when creating an inactive resource on a node with a
   diskless resource, for example a tiebreaker
 - Fixed a controller restart during toggle-disk into an already used shared storage pool leaving the shared volume

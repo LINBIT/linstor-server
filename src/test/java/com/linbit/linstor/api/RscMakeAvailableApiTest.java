@@ -1555,7 +1555,11 @@ public class RscMakeAvailableApiTest extends ApiTestBase
             )
         ).when(freeCapacityFetcher).fetchThinFreeCapacities(any());
 
-        List<ApiCallRc> responses = makeAvailable(testNode3Name, Flux.never(), true);
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedExcept(null))).concatWith(Flux.never()),
+            true
+        );
 
         assertThat(responses).anySatisfy(
             rc -> assertThat(rc).anySatisfy(
@@ -1682,7 +1686,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     public void makeAvailableDualPrimaryWaitsForDisklessMigrationSource() throws Exception
     {
         // DRBD refuses to promote the target while it is not connected to the migration source, diskless or not
-        createLiveMigrationFromDisklessNode();
+        createLiveMigrationFromDisklessNode(true);
 
         List<ApiCallRc> responses = makeAvailable(
             testNode3Name,
@@ -1697,7 +1701,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     @Test
     public void makeAvailableDualPrimaryConnectedToDisklessMigrationSource() throws Exception
     {
-        createLiveMigrationFromDisklessNode();
+        createLiveMigrationFromDisklessNode(true);
 
         List<ApiCallRc> responses = makeAvailable(
             testNode3Name,
@@ -1706,6 +1710,57 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         );
 
         assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryNewTargetConnectsBeforeMigrationOptions() throws Exception
+    {
+        // a migration source that switches the protocol during the handshake with the new target drops that connection
+        // as StandAlone, and the wait of the resource creation skips the migration source when the resource is diskless
+        // there
+        createLiveMigrationFromDisklessNode(false);
+        AtomicInteger updatesWithOptions = new AtomicInteger();
+        Mockito.when(mockSatellite.apiCall(Mockito.anyString(), Mockito.any())).thenAnswer(
+            ignored ->
+            {
+                if (getTwoPrimaries(getRscConn(testSatelliteNode, nodesMap.get(testNode3Name))) != null)
+                {
+                    updatesWithOptions.incrementAndGet();
+                }
+                return Flux.empty();
+            }
+        );
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedWithSource(false))).concatWith(Flux.never()),
+            true,
+            true
+        );
+
+        assertNotConnected(responses);
+        assertThat(updatesWithOptions.get()).isZero();
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryNewTargetConnectedToDisklessMigrationSource() throws Exception
+    {
+        createLiveMigrationFromDisklessNode(false);
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedWithSource(true))).concatWith(Flux.never()),
+            true,
+            true
+        );
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        Node node3 = nodesMap.get(testNode3Name);
+        assertThat(node3.getResource(testRscName).isDrbdDiskless()).isFalse();
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node3))).isEqualTo("yes");
         assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
             .isEqualTo(testNode3Name.displayValue);
     }
@@ -1964,17 +2019,21 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     }
 
     /**
-     * A DRBD diskless resource on the first node, the migration source, an existing diskful target on the third node
-     * and a diskful peer on the second node, which the first node is connected to
+     * A DRBD diskless resource on the first node, the migration source, a diskful peer on the second node, which the
+     * first node is connected to, and a storage pool on the third node, with a diskful target there if it already
+     * exists
      */
-    private void createLiveMigrationFromDisklessNode() throws Exception
+    private void createLiveMigrationFromDisklessNode(boolean tgtExistsRef) throws Exception
     {
         Node node2 = createSecondNode();
         createStorPool(node2, testStorPoolName, DeviceProviderKind.LVM);
         createRscOnNode(testNode2Name, 0L, testStorPoolName);
         Node node3 = createNode(testNode3Name, mockSatellite3);
         createStorPool(node3, testStorPoolName, DeviceProviderKind.LVM);
-        createRscOnNode(testNode3Name, 0L, testStorPoolName);
+        if (tgtExistsRef)
+        {
+            createRscOnNode(testNode3Name, 0L, testStorPoolName);
+        }
         createDisklessRscOnNode(testSatelliteNode);
         setInUse(satelliteState, Boolean.TRUE);
         setPeersConnected(satelliteState, peersConnectedExcept(null));
@@ -2065,6 +2124,16 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         boolean autoManageDualPrimary
     )
     {
+        return makeAvailable(nodeName, rscStates, false, autoManageDualPrimary);
+    }
+
+    private List<ApiCallRc> makeAvailable(
+        NodeName nodeName,
+        Flux<ResourceState> rscStates,
+        boolean diskful,
+        boolean autoManageDualPrimary
+    )
+    {
         Mockito.doReturn(rscStates).when(eventWaiter).waitForStream(any(), any());
 
         List<ApiCallRc> responses = new ArrayList<>();
@@ -2077,7 +2146,7 @@ public class RscMakeAvailableApiTest extends ApiTestBase
                 nodeName.displayValue,
                 testRscName.displayValue,
                 new ArrayList<>(),
-                false,
+                diskful,
                 null,
                 false,
                 Collections.emptyList(),

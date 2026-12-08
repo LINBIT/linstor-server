@@ -61,6 +61,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -84,6 +85,8 @@ public class CtrlRscMakeAvailableApiCallHandler
     // DRBD retries a failed connect every connect-int (10 s by default), and a link through DRBD Proxy can need a
     // retry or two, so allow several before refusing
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(60);
+    // a wait that starts at its deadline still has to see the connection state the satellite last reported
+    private static final Duration MIN_CONNECT_TIMEOUT = Duration.ofSeconds(1);
 
     private final ErrorReporter errorReporter;
     private final ScopeRunner scopeRunner;
@@ -274,6 +277,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         }
 
         @Nullable DualPrimaryPrep dualPrimaryPrep = null;
+        boolean tgtAlreadyDeployed = false;
         if (autoManageDualPrimary)
         {
             dualPrimaryPrep = prepareDualPrimary(
@@ -406,6 +410,8 @@ public class CtrlRscMakeAvailableApiCallHandler
                     }
                     // else we are either diskful, or diskless while diskfulRequested is false => noop
 
+                    // undoing a pending deletion deploys the target anew
+                    tgtAlreadyDeployed = !updateSatellite;
                     errorReporter.logTrace("Resource already in expected state. Nothing to do");
                     flux = Flux.just(
                         ApiCallRcImpl.singleApiCallRc(ApiConsts.MASK_SUCCESS, "Resource already deployed as requested")
@@ -519,22 +525,26 @@ public class CtrlRscMakeAvailableApiCallHandler
             ctrlTransactionHelper.commit();
         }
 
-        flux = appendDualPrimaryPropsFlux(flux, dualPrimaryPrep, rscNameRef, nodeNameRef);
+        flux = appendDualPrimaryPropsFlux(flux, dualPrimaryPrep, rscNameRef, nodeNameRef, tgtAlreadyDeployed);
 
         return flux;
     }
 
     /**
      * Appends the dual-primary property handling to the given flux: waiting until the target is connected after an
-     * activation that already carried the DRBD net options for the migration, or setting them and waiting, or just
-     * an info that there is nothing to prepare. Noop for the shared dual-active case (the dual-active handling is
-     * part of the regular create/activate paths) and if autoManageDualPrimary was not requested at all (null prep).
+     * activation that already carried the DRBD net options for the migration, or setting them with a wait for the
+     * target's connections, or just an info that there is nothing to prepare. Noop for the shared dual-active case (the
+     * dual-active handling is part of the regular create/activate paths) and if autoManageDualPrimary was not requested
+     * at all (null prep).
+     *
+     * @param tgtAlreadyDeployedRef false if this call deploys the target, so its connection to the source is new
      */
     private Flux<ApiCallRc> appendDualPrimaryPropsFlux(
         Flux<ApiCallRc> fluxRef,
         @Nullable DualPrimaryPrep dualPrimaryPrepRef,
         String rscNameRef,
-        String tgtNodeNameRef
+        String tgtNodeNameRef,
+        boolean tgtAlreadyDeployedRef
     )
     {
         Flux<ApiCallRc> flux = fluxRef;
@@ -547,13 +557,31 @@ public class CtrlRscMakeAvailableApiCallHandler
             else if (dualPrimaryPrepRef.migrationSrcRsc != null)
             {
                 String srcNodeName = dualPrimaryPrepRef.migrationSrcRsc.getNode().getName().displayValue;
+                Flux<ApiCallRc> applyFlux;
+                if (tgtAlreadyDeployedRef)
+                {
+                    applyFlux = applyDualPrimaryProps(rscNameRef, srcNodeName, tgtNodeNameRef, null);
+                }
+                else
+                {
+                    // DRBD drops a connection whose protocol changes during its handshake as StandAlone, while an
+                    // established connection takes the change. Nothing else waits for this connection when the resource
+                    // is diskless on the migration source. Both waits share one timeout, which clients size theirs by
+                    applyFlux = Flux.defer(
+                        () ->
+                        {
+                            Instant deadline = Instant.now().plus(CONNECT_TIMEOUT);
+                            return waitTgtConnected(rscNameRef, srcNodeName, tgtNodeNameRef, deadline)
+                                .concatWith(applyDualPrimaryProps(rscNameRef, srcNodeName, tgtNodeNameRef, deadline));
+                        }
+                    );
+                }
+                Flux<ApiCallRc> nextFlux = applyFlux;
                 flux = flux.collectList()
                     .flatMapMany(
                         responses -> Flux.fromIterable(responses).concatWith(
                             // a failed make-available must not leave two Primaries allowed
-                            responses.stream().anyMatch(ApiCallRc::hasErrors) ?
-                                Flux.empty() :
-                                applyDualPrimaryProps(rscNameRef, srcNodeName, tgtNodeNameRef)
+                            responses.stream().anyMatch(ApiCallRc::hasErrors) ? Flux.empty() : nextFlux
                         )
                     );
             }
@@ -642,7 +670,7 @@ public class CtrlRscMakeAvailableApiCallHandler
                 else
                 {
                     next = dualPrimaryPrepRef.waitForConnections ?
-                        waitConnected(rscNameRef, srcNodeName, tgtNodeNameRef, revert) :
+                        waitConnected(rscNameRef, srcNodeName, tgtNodeNameRef, revert, null) :
                         Flux.empty();
                 }
                 return Flux.fromIterable(responses).concatWith(next);
@@ -964,10 +992,15 @@ public class CtrlRscMakeAvailableApiCallHandler
         return liveMigrateHelper.findMigrationSource(rscDfn, tgtNodeNameRef);
     }
 
+    /**
+     * @param connectDeadlineRef when the wait for the target's connections after setting the props has to end, or
+     *     null for {@link #CONNECT_TIMEOUT} from its start
+     */
     private Flux<ApiCallRc> applyDualPrimaryProps(
         String rscNameRef,
         String srcNodeNameRef,
-        String tgtNodeNameRef
+        String tgtNodeNameRef,
+        @Nullable Instant connectDeadlineRef
     )
     {
         return scopeRunner.fluxInTransactionalScope(
@@ -977,14 +1010,15 @@ public class CtrlRscMakeAvailableApiCallHandler
                 LockObj.NODES_MAP,
                 LockObj.RSC_DFN_MAP
             ),
-            () -> applyDualPrimaryPropsInTransaction(rscNameRef, srcNodeNameRef, tgtNodeNameRef)
+            () -> applyDualPrimaryPropsInTransaction(rscNameRef, srcNodeNameRef, tgtNodeNameRef, connectDeadlineRef)
         );
     }
 
     private Flux<ApiCallRc> applyDualPrimaryPropsInTransaction(
         String rscNameRef,
         String srcNodeNameRef,
-        String tgtNodeNameRef
+        String tgtNodeNameRef,
+        @Nullable Instant connectDeadlineRef
     )
     {
         Resource srcRsc = dataLoader.loadRsc(srcNodeNameRef, rscNameRef);
@@ -1021,7 +1055,9 @@ public class CtrlRscMakeAvailableApiCallHandler
             );
         if (waitForConnections)
         {
-            flux = flux.concatWith(waitConnected(rscNameRef, srcNodeNameRef, tgtNodeNameRef, revertOnFailure));
+            flux = flux.concatWith(
+                waitConnected(rscNameRef, srcNodeNameRef, tgtNodeNameRef, revertOnFailure, connectDeadlineRef)
+            );
         }
         return flux;
     }
@@ -1036,19 +1072,17 @@ public class CtrlRscMakeAvailableApiCallHandler
      *
      * @param revertOnFailureRef whether to revert the dual-primary props if the target does not connect, so a
      *     failed call does not leave two Primaries allowed. Otherwise the error names the command that does
+     * @param deadlineRef when the wait has to end, or null for {@link #CONNECT_TIMEOUT} from its start
      */
     private Flux<ApiCallRc> waitConnected(
         String rscNameRef,
         String srcNodeNameRef,
         String tgtNodeNameRef,
-        boolean revertOnFailureRef
+        boolean revertOnFailureRef,
+        @Nullable Instant deadlineRef
     )
     {
-        return scopeRunner.fluxInTransactionlessScope(
-            "Wait until the live migration target is connected",
-            lockGuardFactory.buildDeferred(LockType.READ, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
-            () -> waitConnectedInScope(rscNameRef, srcNodeNameRef, tgtNodeNameRef)
-        )
+        return waitTgtConnected(rscNameRef, srcNodeNameRef, tgtNodeNameRef, deadlineRef)
             .onErrorResume(
                 ApiRcException.class,
                 exc -> revertOnFailureRef ?
@@ -1057,14 +1091,38 @@ public class CtrlRscMakeAvailableApiCallHandler
             );
     }
 
-    private Flux<ApiCallRc> waitConnectedInScope(String rscNameRef, String srcNodeNameRef, String tgtNodeNameRef)
+    private Flux<ApiCallRc> waitTgtConnected(
+        String rscNameRef,
+        String srcNodeNameRef,
+        String tgtNodeNameRef,
+        @Nullable Instant deadlineRef
+    )
+    {
+        return scopeRunner.fluxInTransactionlessScope(
+            "Wait until the live migration target is connected",
+            lockGuardFactory.buildDeferred(LockType.READ, LockObj.NODES_MAP, LockObj.RSC_DFN_MAP),
+            () -> waitConnectedInScope(rscNameRef, srcNodeNameRef, tgtNodeNameRef, deadlineRef)
+        );
+    }
+
+    private Flux<ApiCallRc> waitConnectedInScope(
+        String rscNameRef,
+        String srcNodeNameRef,
+        String tgtNodeNameRef,
+        @Nullable Instant deadlineRef
+    )
     {
         Flux<ApiCallRc> flux = Flux.empty();
         @Nullable Resource srcRsc = dataLoader.loadRscOrNull(srcNodeNameRef, rscNameRef);
         @Nullable Resource tgtRsc = dataLoader.loadRscOrNull(tgtNodeNameRef, rscNameRef);
         if (srcRsc != null && tgtRsc != null && DrbdLayerUtils.isAnyDrbdResourceExpected(tgtRsc))
         {
-            flux = ctrlRscCrtApiHelper.waitMigrationTargetConnected(tgtRsc, srcRsc, CONNECT_TIMEOUT).flux();
+            Duration timeout = deadlineRef == null ? CONNECT_TIMEOUT : Duration.between(Instant.now(), deadlineRef);
+            if (timeout.compareTo(MIN_CONNECT_TIMEOUT) < 0)
+            {
+                timeout = MIN_CONNECT_TIMEOUT;
+            }
+            flux = ctrlRscCrtApiHelper.waitMigrationTargetConnected(tgtRsc, srcRsc, timeout).flux();
         }
         return flux;
     }
