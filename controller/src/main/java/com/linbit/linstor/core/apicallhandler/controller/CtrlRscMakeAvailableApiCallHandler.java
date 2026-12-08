@@ -189,8 +189,8 @@ public class CtrlRscMakeAvailableApiCallHandler
      *     use on any node there is no migration to prepare and the resource is simply made available, so
      *     clients that cannot distinguish a live-migration attach from a plain attach can always set the
      *     option. After preparing a DRBD live migration, the call waits up to a minute until the target is
-     *     connected to the migration source, if that is diskful, and to every diskful peer the source is connected
-     *     to, since the caller promotes the target right away. If it is not, the call fails with
+     *     connected to the migration source, unless both are DRBD diskless, and to every diskful peer the source is
+     *     connected to, since the caller promotes the target right away. If it is not, the call fails with
      *     {@link ApiConsts#FAIL_NOT_CONNECTED} in the responses and reverts the dual-primary properties, unless an
      *     earlier call had already prepared the migration. If the call has to create the target resource while the
      *     satellite of such a diskful peer is offline, it fails with {@link ApiConsts#FAIL_NOT_CONNECTED} before
@@ -949,10 +949,12 @@ public class CtrlRscMakeAvailableApiCallHandler
     }
 
     /**
-     * The migration target is promoted right after make-available returns, while the source is still Primary.
-     * When the source demotes, DRBD outdates the copies the source is connected to and the target is not, so wait
-     * until the target is connected to them. A plain attach keeps the behavior of the create path, so a peer whose
-     * connection is down, for example while the link between two sites is down, does not make every attach fail.
+     * The migration target is promoted right after make-available returns, while the migration source is still Primary.
+     * DRBD refuses that promotion while the target is not connected to the source, unless both are diskless, and
+     * when the source demotes, DRBD outdates the copies the source is connected to and the target is not, so wait
+     * until the target is connected to the source and those copies. A plain attach keeps the behavior of the create
+     * path, so a peer whose connection is down, for example while the link between two sites is down, does not make
+     * every attach fail.
      *
      * @param revertOnFailureRef whether to revert the dual-primary props if the target does not connect, so a
      *     failed call does not leave two Primaries allowed. Otherwise the error names the command that does
@@ -1020,7 +1022,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         {
             responses.addEntry(
                 "Reverted the live migration preparation of resource '" + rscNameRef + "' to node '" +
-                    tgtNodeNameRef + "', since the resource on that node did not connect to its diskful peers",
+                    tgtNodeNameRef + "'",
                 ApiConsts.MASK_INFO
             );
             boolean propsChanged = liveMigrateHelper.cleanupDualPrimaryProps(

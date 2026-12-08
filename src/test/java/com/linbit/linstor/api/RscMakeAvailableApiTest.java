@@ -38,10 +38,12 @@ import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
+import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.interfaces.layers.drbd.DrbdRscDfnObject.TransportType;
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.linstor.storage.kinds.DeviceProviderKind;
 import com.linbit.linstor.utils.externaltools.ExtToolsManager;
+import com.linbit.linstor.utils.layer.LayerRscUtils;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
@@ -1616,6 +1618,38 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     }
 
     @Test
+    public void makeAvailableDualPrimaryWaitsForDisklessMigrationSource() throws Exception
+    {
+        // DRBD refuses to promote the target while it is not connected to the migration source, diskless or not
+        createLiveMigrationFromDisklessNode();
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedWithSource(false))).concatWith(Flux.never()),
+            true
+        );
+
+        assertNotConnected(responses);
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE)).isNull();
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryConnectedToDisklessMigrationSource() throws Exception
+    {
+        createLiveMigrationFromDisklessNode();
+
+        List<ApiCallRc> responses = makeAvailable(
+            testNode3Name,
+            Flux.just(readyState(peersConnectedWithSource(true))).concatWith(Flux.never()),
+            true
+        );
+
+        assertThat(responses).isNotEmpty().noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode3Name.displayValue);
+    }
+
+    @Test
     public void makeAvailableDualPrimaryNewTargetRefusedWhilePeerSatelliteOffline() throws Exception
     {
         // the offline peer cannot configure a new target, so waiting for the connection could never succeed
@@ -1866,6 +1900,40 @@ public class RscMakeAvailableApiTest extends ApiTestBase
         createDisklessRscOnNode(createNode(testNode3Name, mockSatellite3));
         setInUse(satelliteState, Boolean.TRUE);
         return node2;
+    }
+
+    /**
+     * A DRBD diskless resource on the first node, the migration source, an existing diskful target on the third node
+     * and a diskful peer on the second node, which the first node is connected to
+     */
+    private void createLiveMigrationFromDisklessNode() throws Exception
+    {
+        Node node2 = createSecondNode();
+        createStorPool(node2, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(testNode2Name, 0L, testStorPoolName);
+        Node node3 = createNode(testNode3Name, mockSatellite3);
+        createStorPool(node3, testStorPoolName, DeviceProviderKind.LVM);
+        createRscOnNode(testNode3Name, 0L, testStorPoolName);
+        createDisklessRscOnNode(testSatelliteNode);
+        setInUse(satelliteState, Boolean.TRUE);
+        setPeersConnected(satelliteState, peersConnectedExcept(null));
+    }
+
+    /**
+     * @return the connection states a resource reports for its only volume: connected to every diskful resource,
+     *     and to the resource on the first node as given
+     */
+    private Map<VolumeNumber, Map<Integer, Boolean>> peersConnectedWithSource(boolean srcConnected) throws Exception
+    {
+        Map<Integer, Boolean> peersConnected = new TreeMap<>(peersConnectedExcept(null).get(new VolumeNumber(0)));
+        enterScope();
+        DrbdRscData<Resource> srcDrbdData = (DrbdRscData<Resource>) LayerRscUtils.getRscDataByLayer(
+            testSatelliteNode.getResource(testRscName).getLayerData(),
+            DeviceLayerKind.DRBD
+        ).iterator().next();
+        peersConnected.put(srcDrbdData.getNodeId().value, srcConnected);
+        commitAndCleanUp(true);
+        return Collections.singletonMap(new VolumeNumber(0), peersConnected);
     }
 
     /**

@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - REST: errors of the clone, external file status and drbd-reactorctl endpoints are now returned as a list of
   ApiCallRc, like on all other endpoints
 - make-available with auto_manage_dual_primary now waits up to 60 seconds until the live migration target is connected
-  to the source's diskful peers, and fails otherwise
+  to the migration source and its diskful peers, and fails otherwise
 - Resources that are created with --inactive now also get deactivated right after being created if the provider
   supports deactivation
 - Controller: `[http] enabled = false` now only disables the plain HTTP listener, HTTPS stays available if it is

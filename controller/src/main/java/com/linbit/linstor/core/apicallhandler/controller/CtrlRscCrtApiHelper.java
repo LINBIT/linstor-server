@@ -1135,25 +1135,30 @@ public class CtrlRscCrtApiHelper
                 !rsc.getStateFlags().isSet(Resource.Flags.DRBD_DISKLESS) &&
                 containsDrbdLayerData(rsc))
             {
-                Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
-                    rsc.getLayerData(),
-                    DeviceLayerKind.DRBD
-                );
-                if (drbdRscDataSet.size() > 1)
+                @Nullable Integer nodeId = getDrbdNodeId(rsc);
+                if (nodeId != null)
                 {
-                    throw new ImplementationError("Unexpected drbdRscDataSet size: " + drbdRscDataSet.size());
-                }
-                if (!drbdRscDataSet.isEmpty())
-                {
-                    onlineNodeIds.put(
-                        rsc,
-                        ((DrbdRscData<Resource>) drbdRscDataSet.iterator().next()).getNodeId().value
-                    );
+                    onlineNodeIds.put(rsc, nodeId);
                 }
             }
         }
 
         return onlineNodeIds;
+    }
+
+    private static @Nullable Integer getDrbdNodeId(Resource rsc)
+    {
+        Set<AbsRscLayerObject<Resource>> drbdRscDataSet = LayerRscUtils.getRscDataByLayer(
+            rsc.getLayerData(),
+            DeviceLayerKind.DRBD
+        );
+        if (drbdRscDataSet.size() > 1)
+        {
+            throw new ImplementationError("Unexpected drbdRscDataSet size: " + drbdRscDataSet.size());
+        }
+        return drbdRscDataSet.isEmpty() ?
+            null :
+            ((DrbdRscData<Resource>) drbdRscDataSet.iterator().next()).getNodeId().value;
     }
 
     public Publisher<ApiCallRc> waitResourcesReady(
@@ -1229,8 +1234,8 @@ public class CtrlRscCrtApiHelper
     }
 
     /**
-     * Waits until the given live migration target has access to UpToDate data and is connected to the diskful
-     * peers the migration source is connected to, like {@link #waitResourcesReady}, but treats every other outcome
+     * Waits until the given live migration target has access to UpToDate data and is connected to the source and
+     * the diskful peers the source is connected to, like {@link #waitResourcesReady}, but treats every other outcome
      * as an error, since the caller promotes the target right after the call returns. When the source demotes,
      * DRBD outdates the copies the source is connected to and the target is not. A copy the source is not
      * connected to cannot be affected by the migration, so the target does not have to reach it either. Whether
@@ -1290,8 +1295,8 @@ public class CtrlRscCrtApiHelper
                 TimeoutException.class,
                 ignored -> makeNotConnectedException(
                     String.format(
-                        "Resource '%s' on node '%s' is not connected to all diskful peers of the migration " +
-                            "source after %d seconds. Expected peers: %s",
+                        "Resource '%s' on node '%s' is not connected to the migration source and its diskful " +
+                            "peers after %d seconds. Expected peers: %s",
                         rscName,
                         nodeName,
                         timeout.toSeconds(),
@@ -1313,10 +1318,11 @@ public class CtrlRscCrtApiHelper
     }
 
     /**
-     * Returns the diskful peers a live migration target has to be connected to, with their DRBD node ids: the
-     * source, if it is diskful, and the diskful peers the source is connected to, whether their satellite is online
-     * or not. If the source's satellite reported no connections, every diskful peer with an online satellite. Peers
-     * that are being deleted are left out, as they never connect again.
+     * Returns the peers a live migration target has to be connected to, with their DRBD node ids: the source,
+     * unless the source and the given target are both DRBD diskless, and the diskful peers the source is connected
+     * to, whether their satellite is online or not. Without a target, the source only if it is diskful. If the
+     * source's satellite reported no connections, every diskful peer with an online satellite. Peers that are being
+     * deleted are left out, as they never connect again.
      *
      * @param srcRsc the migration source, whose satellite state decides which diskful peers are expected
      * @param tgtRsc the migration target, or null if it does not exist yet
@@ -1330,6 +1336,12 @@ public class CtrlRscCrtApiHelper
         if (tgtRsc != null)
         {
             expectedPeerNodeIds.remove(tgtRsc);
+            // DRBD only allows a second Primary that is not directly connected to the first when both are diskless
+            @Nullable Integer srcNodeId = getDrbdNodeId(srcRsc);
+            if (srcRsc.isDrbdDiskless() && !tgtRsc.isDrbdDiskless() && srcNodeId != null)
+            {
+                expectedPeerNodeIds.put(srcRsc, srcNodeId);
+            }
         }
         expectedPeerNodeIds.entrySet().removeIf(
             entry -> entry.getKey().getStateFlags().isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE) ||
