@@ -56,6 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.After;
@@ -978,6 +979,66 @@ public class RscMakeAvailableApiTest extends ApiTestBase
             .isEqualTo(testNodeName.displayValue);
         assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
             .isEqualTo(testNode2Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryActivatesInactiveRscWithMigrationOptions() throws Exception
+    {
+        // a migration source that switches the protocol during the handshake with the activated target drops that
+        // connection as StandAlone, so the target must never be activated without the migration options
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, true);
+        Resource tgtRsc = node2.getResource(testRscName);
+        AtomicInteger activeUpdatesWithoutOptions = new AtomicInteger();
+        Mockito.when(mockSatellite2.apiCall(Mockito.anyString(), Mockito.any())).thenAnswer(
+            ignored ->
+            {
+                if (tgtRsc.getStateFlags().isUnset(Resource.Flags.INACTIVE) &&
+                    getTwoPrimaries(getRscConn(testSatelliteNode, node2)) == null)
+                {
+                    activeUpdatesWithoutOptions.incrementAndGet();
+                }
+                return Flux.empty();
+            }
+        );
+
+        setInUse(satelliteState, Boolean.TRUE);
+
+        triggerResourceReady(testNode2Name);
+        evaluateTest(
+            new MakeAvailableCall()
+                .setNodeName(testNode2Name.displayValue)
+                .setAutoManageDualPrimary(true),
+            false
+        );
+
+        assertThat(tgtRsc.getStateFlags().isSet(Resource.Flags.INACTIVE)).isFalse();
+        assertThat(activeUpdatesWithoutOptions.get()).isZero();
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node2))).isEqualTo("yes");
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+    }
+
+    @Test
+    public void makeAvailableDualPrimaryReapplyKeepsPropsWhenActivationFails() throws Exception
+    {
+        // the target deactivated after an earlier make-available may already have been promoted
+        Node node2 = createSiteRscs(SITE_B_SPACE_NAME, true);
+        setInUse(satelliteState, Boolean.TRUE);
+        assertThat(makeAvailable(testNode2Name, Flux.empty(), true))
+            .noneSatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        enterScope();
+        node2.getResource(testRscName).getStateFlags().enableFlags(Resource.Flags.INACTIVE);
+        commitAndCleanUp(true);
+        Mockito.when(mockSatellite2.apiCall(Mockito.anyString(), any())).thenReturn(
+            Flux.error(new ApiRcException(ApiCallRcImpl.simpleEntry(ApiConsts.FAIL_UNKNOWN_ERROR, "test")))
+        );
+
+        List<ApiCallRc> responses = makeAvailable(testNode2Name, Flux.empty(), true);
+
+        assertThat(responses).anySatisfy(rc -> assertThat(rc.hasErrors()).isTrue());
+        assertThat(getLiveMigrateMarker(InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE))
+            .isEqualTo(testNode2Name.displayValue);
+        assertThat(getTwoPrimaries(getRscConn(testSatelliteNode, node2))).isEqualTo("yes");
     }
 
     @Test

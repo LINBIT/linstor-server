@@ -69,6 +69,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -337,10 +338,7 @@ public class CtrlRscMakeAvailableApiCallHandler
                 {
                     // with autoManageDualPrimary the currently active resource is the live-migration
                     // source and must stay active, resulting in both resources being active at once
-                    flux = ctrlRscActivateApiCallHandler.activateRsc(
-                        rsc.getNode().getName().displayValue,
-                        rsc.getResourceDefinition().getName().displayValue
-                    );
+                    flux = activateWithMigrationOptions(rsc, dualPrimaryPrep);
                     if (activeRsc != null && hasExternalLocking(activeRsc))
                     {
                         // the source has to downgrade to shared LV locks before this resource can acquire one
@@ -527,10 +525,10 @@ public class CtrlRscMakeAvailableApiCallHandler
     }
 
     /**
-     * Appends the dual-primary property handling to the given flux: setting the DRBD net options for
-     * the migration and waiting until the target is connected, or just an info that there is nothing to
-     * prepare. Noop for the shared dual-active case (the dual-active handling is part of the regular
-     * create/activate paths) and if autoManageDualPrimary was not requested at all (null prep).
+     * Appends the dual-primary property handling to the given flux: waiting until the target is connected after an
+     * activation that already carried the DRBD net options for the migration, or setting them and waiting, or just
+     * an info that there is nothing to prepare. Noop for the shared dual-active case (the dual-active handling is
+     * part of the regular create/activate paths) and if autoManageDualPrimary was not requested at all (null prep).
      */
     private Flux<ApiCallRc> appendDualPrimaryPropsFlux(
         Flux<ApiCallRc> fluxRef,
@@ -542,7 +540,11 @@ public class CtrlRscMakeAvailableApiCallHandler
         Flux<ApiCallRc> flux = fluxRef;
         if (dualPrimaryPrepRef != null && dualPrimaryPrepRef.drbdMode)
         {
-            if (dualPrimaryPrepRef.migrationSrcRsc != null)
+            if (dualPrimaryPrepRef.propsSetBeforeActivation)
+            {
+                flux = appendWaitAfterActivation(flux, dualPrimaryPrepRef, rscNameRef, tgtNodeNameRef);
+            }
+            else if (dualPrimaryPrepRef.migrationSrcRsc != null)
             {
                 String srcNodeName = dualPrimaryPrepRef.migrationSrcRsc.getNode().getName().displayValue;
                 flux = flux.collectList()
@@ -569,6 +571,82 @@ public class CtrlRscMakeAvailableApiCallHandler
             }
         }
         return flux;
+    }
+
+    private Flux<ApiCallRc> activateWithMigrationOptions(Resource rsc, @Nullable DualPrimaryPrep dualPrimaryPrepRef)
+    {
+        Flux<ApiCallRc> flux = ctrlRscActivateApiCallHandler.activateRsc(
+            rsc.getNode().getName().displayValue,
+            rsc.getResourceDefinition().getName().displayValue
+        );
+        if (dualPrimaryPrepRef != null && dualPrimaryPrepRef.drbdMode && dualPrimaryPrepRef.migrationSrcRsc != null)
+        {
+            // a migration source that changes the protocol during the handshake with the activated target drops that
+            // connection as StandAlone, so the activation has to carry the migration options
+            flux = setDualPrimaryPropsBeforeActivation(dualPrimaryPrepRef, rsc).concatWith(flux);
+        }
+        return flux;
+    }
+
+    /**
+     * Sets the dual-primary properties for the migration to the given INACTIVE target in the current transaction,
+     * so the satellite update of the activation creates the target's connection to the source with them.
+     * Caller must commit.
+     */
+    private Flux<ApiCallRc> setDualPrimaryPropsBeforeActivation(DualPrimaryPrep dualPrimaryPrepRef, Resource tgtRsc)
+    {
+        Resource srcRsc = Objects.requireNonNull(dualPrimaryPrepRef.migrationSrcRsc);
+        ResourceDefinition rscDfn = tgtRsc.getResourceDefinition();
+        dualPrimaryPrepRef.revertOnFailure = !liveMigrateHelper.ensureNoOtherMigrationPrepared(
+            rscDfn,
+            srcRsc.getNode().getName().displayValue,
+            tgtRsc.getNode().getName().displayValue
+        );
+        ApiCallRcImpl responses = liveMigrateHelper.setDualPrimaryProps(srcRsc, tgtRsc);
+        dualPrimaryPrepRef.propsSetBeforeActivation = true;
+        dualPrimaryPrepRef.waitForConnections = liveMigrateHelper.getMarker(
+            rscDfn,
+            InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE
+        ) != null;
+        return Flux.just(responses);
+    }
+
+    /**
+     * Appends the wait for the target's connections to an activation that already carried the dual-primary
+     * properties, see {@link #setDualPrimaryPropsBeforeActivation}. A failed activation reverts the properties,
+     * so it does not leave two Primaries allowed.
+     */
+    private Flux<ApiCallRc> appendWaitAfterActivation(
+        Flux<ApiCallRc> activationFluxRef,
+        DualPrimaryPrep dualPrimaryPrepRef,
+        String rscNameRef,
+        String tgtNodeNameRef
+    )
+    {
+        String srcNodeName = Objects.requireNonNull(dualPrimaryPrepRef.migrationSrcRsc).getNode().getName()
+            .displayValue;
+        boolean revert = dualPrimaryPrepRef.revertOnFailure;
+        Flux<ApiCallRc> activationFlux = revert ?
+            activationFluxRef.onErrorResume(
+                exc -> revertDualPrimaryProps(rscNameRef, srcNodeName, tgtNodeNameRef).concatWith(Flux.error(exc))
+            ) :
+            activationFluxRef;
+        return activationFlux.collectList()
+            .flatMapMany(responses ->
+            {
+                Flux<ApiCallRc> next;
+                if (responses.stream().anyMatch(ApiCallRc::hasErrors))
+                {
+                    next = revert ? revertDualPrimaryProps(rscNameRef, srcNodeName, tgtNodeNameRef) : Flux.empty();
+                }
+                else
+                {
+                    next = dualPrimaryPrepRef.waitForConnections ?
+                        waitConnected(rscNameRef, srcNodeName, tgtNodeNameRef, revert) :
+                        Flux.empty();
+                }
+                return Flux.fromIterable(responses).concatWith(next);
+            });
     }
 
     /**
@@ -914,7 +992,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         ResourceDefinition rscDfn = srcRsc.getResourceDefinition();
 
         // on a re-apply the target may already be Primary, so a failed wait must not revert the props then
-        boolean alreadyPrepared = liveMigrateHelper.ensureNoOtherMigrationPrepared(
+        boolean revertOnFailure = !liveMigrateHelper.ensureNoOtherMigrationPrepared(
             rscDfn,
             srcNodeNameRef,
             tgtNodeNameRef
@@ -922,7 +1000,7 @@ public class CtrlRscMakeAvailableApiCallHandler
 
         ApiCallRcImpl responses = liveMigrateHelper.setDualPrimaryProps(srcRsc, tgtRsc);
         // without a diskful peer nothing is prepared and the target never gets UpToDate data, so a wait could only fail
-        boolean prepared = liveMigrateHelper.getMarker(
+        boolean waitForConnections = liveMigrateHelper.getMarker(
             rscDfn,
             InternalApiConsts.KEY_LIVE_MIGRATE_TARGET_NODE
         ) != null;
@@ -941,9 +1019,9 @@ public class CtrlRscMakeAvailableApiCallHandler
                         )
                     )
             );
-        if (prepared)
+        if (waitForConnections)
         {
-            flux = flux.concatWith(waitConnected(rscNameRef, srcNodeNameRef, tgtNodeNameRef, !alreadyPrepared));
+            flux = flux.concatWith(waitConnected(rscNameRef, srcNodeNameRef, tgtNodeNameRef, revertOnFailure));
         }
         return flux;
     }
@@ -1816,6 +1894,10 @@ public class CtrlRscMakeAvailableApiCallHandler
     {
         private final boolean drbdMode;
         private final @Nullable Resource migrationSrcRsc;
+        // set by setDualPrimaryPropsBeforeActivation before the activation, read by the steps after it
+        private boolean propsSetBeforeActivation;
+        private boolean revertOnFailure;
+        private boolean waitForConnections;
 
         DualPrimaryPrep(boolean drbdModeRef, @Nullable Resource migrationSrcRscRef)
         {
