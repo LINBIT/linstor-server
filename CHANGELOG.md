@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Satellite no longer grows volumes automatically without the RESIZE flag. This could affect changing *cache
   properties to use a larger device size. Before this patch the cache device grew in the next satellite cycle.
   Now the cache devices also only grow with a regular resize operation
+- Controller: CBT sessions that were idle for 30 minutes are finished automatically, see the new property
+  `Cbt/SessionIdleTimeout`; a CBT session also shows when it was started and when it expires
 
 ### Fixed
 

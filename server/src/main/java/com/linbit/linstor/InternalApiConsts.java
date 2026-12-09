@@ -320,8 +320,8 @@ public class InternalApiConsts
     /** The node whose snapshot the temporary resource is restored from and the extents are read from. */
     public static final String KEY_CBT_SESSION_SNAPSHOT_NODE = "SessionSnapshotNode";
     /**
-     * Start of the session (epoch milliseconds), to tell how old a session is. Nothing cleans up stale sessions (an
-     * integration that never finished its session) automatically yet, they stay until they are finished.
+     * Start of the session (epoch milliseconds). Idle sessions (e.g. of an integration that crashed) are finished by
+     * their last activity, which is not persisted, see {@link ApiConsts#KEY_CBT_SESSION_IDLE_TIMEOUT}.
      */
     public static final String KEY_CBT_SESSION_STARTED = "SessionStarted";
     /**

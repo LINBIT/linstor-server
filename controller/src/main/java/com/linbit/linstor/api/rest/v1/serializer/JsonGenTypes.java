@@ -1460,6 +1460,16 @@ public class JsonGenTypes
          */
         public String cbt_id;
         public List<CbtSessionVolume> volumes = Collections.emptyList();
+        /**
+         * Start of the session, milliseconds since unix epoch in UTC
+         */
+        public @Nullable Long started_at;
+        /**
+         * When the session is finished automatically if it has no activity until then, milliseconds since unix
+         * epoch in UTC. Every activity postpones it (see starting a session), showing the session does not. Missing
+         * if the idle timeout (property `Cbt/SessionIdleTimeout`) is disabled.
+         */
+        public @Nullable Long expires_at;
     }
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)

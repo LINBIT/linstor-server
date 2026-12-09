@@ -1005,6 +1005,8 @@ public class CtrlConfApiCallHandler
                         case ApiConsts.NAMESPC_DRBD_PROXY + "/" + ApiConsts.KEY_DRBD_PROXY_AUTO_ENABLE:
                             // fall-through
                         case ApiConsts.NAMESPC_LOGGING + "/" + ApiConsts.KEY_LOG_ARCHIVE_AGE_DAYS:
+                            // fall-through
+                        case ApiConsts.NAMESPC_CBT + "/" + ApiConsts.KEY_CBT_SESSION_IDLE_TIMEOUT:
                             // no need to update stlts
                             setCtrlProp(key, normalized, namespace, propChangedListener);
                             break;

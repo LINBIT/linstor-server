@@ -3308,10 +3308,21 @@ paths:
         4. Finish the session (`DELETE`). After a successful backup, store the session's `cbt_id` as the id of the
            last successful backup. The snapshot itself can be deleted after the session is finished.
 
-        A session lasts until it is finished, also if the backup fails or the integration crashes: finish it in
-        any case, else the temporary resource stays and the snapshot can't be deleted. If the temporary resource
-        was deleted or one of its replicas is gone, showing the session and requesting extents fail; finish the
-        session and start a new one.
+        Finish the session in any case, also if the backup fails: until then the temporary resource stays and the
+        snapshot can't be deleted. If the temporary resource was deleted or one of its replicas is gone, showing the
+        session and requesting extents fail; finish the session and start a new one.
+
+        A session that is not finished (e.g. because the integration crashed) is finished automatically once it had
+        no activity for the time of the property `Cbt/SessionIdleTimeout`: numbers with the units d, h, m and s, like
+        `90s`, `40m` or `1h30m` (default `30m`, `0` disables the timeout; settable on the controller, the resource
+        group and the resource definition of the snapshot). The controller looks for idle sessions every 30 seconds.
+        A session is active while its start request runs, with every extents request, while a device of the
+        temporary resource is open and while a node of the temporary resource is offline. Showing a session (`GET`)
+        is no activity, so that a tool that only looks at sessions does not keep the session of a crashed
+        integration alive. Opens of a fraction of a second go unnoticed: an integration that only opens the devices
+        for moments (e.g. once per extent) for longer than the timeout has to request extents in between to keep its
+        session, see `expires_at`. Requests for a session that was finished automatically fail like those for a
+        snapshot without session.
       responses:
         '201':
           description: CBT session started
@@ -3335,7 +3346,9 @@ paths:
         - developers
       summary: show a CBT session
       operationId: snapshotCbtSessionShow
-      description: Shows the open CBT session of the snapshot
+      description: |
+        Shows the open CBT session of the snapshot. Showing is no activity of the session: it does not postpone the
+        automatic finishing of an idle session (see `expires_at`).
       responses:
         '200':
           description: The CBT session
@@ -8832,6 +8845,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CbtSessionVolume'
+        started_at:
+          type: integer
+          format: int64
+          description: Start of the session, milliseconds since unix epoch in UTC
+        expires_at:
+          type: integer
+          format: int64
+          description: |
+            When the session is finished automatically if it has no activity until then, milliseconds since unix
+            epoch in UTC. Every activity postpones it (see starting a session), showing the session does not. Missing
+            if the idle timeout (property `Cbt/SessionIdleTimeout`) is disabled.
     CbtSessionVolume:
       type: object
       required:

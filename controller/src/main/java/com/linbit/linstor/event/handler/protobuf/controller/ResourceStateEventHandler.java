@@ -9,6 +9,7 @@ import com.linbit.linstor.api.rest.v1.events.EventDrbdHandlerBridge;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlApiDataLoader;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlMinIoSizeHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlTransactionHelper;
+import com.linbit.linstor.core.apicallhandler.controller.helpers.CbtSessionActivityTracker;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
@@ -70,6 +71,7 @@ public class ResourceStateEventHandler implements EventHandler
     private final AutoDiskfulTask autoDiskfulTask;
     private final EventDrbdHandlerBridge eventDrbdHandlerBridge;
     private final CtrlMinIoSizeHelper ctrlMinIoSizeHelper;
+    private final CbtSessionActivityTracker cbtSessionActivityTracker;
 
     @Inject
     public ResourceStateEventHandler(
@@ -81,7 +83,8 @@ public class ResourceStateEventHandler implements EventHandler
         AutoDiskfulTask autoDiskfulTaskRef,
         EventDrbdHandlerBridge eventDrbdHandlerBridgeRef,
         ErrorReporter errorReporterRef,
-        CtrlMinIoSizeHelper ctrlMinIoSizeHelperRef
+        CtrlMinIoSizeHelper ctrlMinIoSizeHelperRef,
+        CbtSessionActivityTracker cbtSessionActivityTrackerRef
     )
     {
         ctrlTransactionHelper = ctrlTransactionHelperRef;
@@ -93,6 +96,7 @@ public class ResourceStateEventHandler implements EventHandler
         eventDrbdHandlerBridge = eventDrbdHandlerBridgeRef;
         errorReporter = errorReporterRef;
         ctrlMinIoSizeHelper = ctrlMinIoSizeHelperRef;
+        cbtSessionActivityTracker = cbtSessionActivityTrackerRef;
     }
 
     @Override
@@ -130,6 +134,11 @@ public class ResourceStateEventHandler implements EventHandler
                     );
                 }
             );
+            if (Boolean.TRUE.equals(open) || Boolean.TRUE.equals(inUse))
+            {
+                // an open that ends before the cleanup of idle CBT sessions looks at the resource the next time
+                cbtSessionActivityTracker.deviceOpened(eventIdentifier.getResourceName());
+            }
 
             satelliteStateHelper.onSatelliteState(
                 eventIdentifier.getNodeName(),

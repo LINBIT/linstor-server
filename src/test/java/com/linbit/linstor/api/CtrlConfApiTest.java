@@ -66,6 +66,40 @@ public class CtrlConfApiTest extends ApiTestBase
     }
 
     @Test
+    public void setCbtSessionIdleTimeout() throws Exception
+    {
+        String key = ApiConsts.NAMESPC_CBT + "/" + ApiConsts.KEY_CBT_SESSION_IDLE_TIMEOUT;
+        evaluateTest(
+            new ModifyCtrlCall(ApiConsts.MASK_CRT | ApiConsts.CREATED)
+                .setProp(key, "90s")
+        );
+        // only the controller needs it, and reads it from its own properties
+        assertThat(ctrlConf.getProp(key)).isEqualTo("90s");
+        assertThat(stltConf.getProp(key)).isNull();
+
+        // a number needs its unit, only 0 (no timeout) does not; seconds are the shortest unit
+        String[] invalidValues = {
+            "soon", "5", "-1", "5 m", "40M", "-1m", "1234567890s", "30m1h", "1m1m", "500ms", "1h30", ""
+        };
+        for (String invalid : invalidValues)
+        {
+            evaluateTest(
+                new ModifyCtrlCall(ApiConsts.MASK_CRT | ApiConsts.FAIL_INVLD_PROP)
+                    .setProp(key, invalid)
+            );
+            assertThat(ctrlConf.getProp(key)).as(invalid).isEqualTo("90s");
+        }
+        for (String valid : new String[] {"40m", "2h", "1d", "1h30m", "1d12h30m15s", "0"})
+        {
+            evaluateTest(
+                new ModifyCtrlCall(ApiConsts.MASK_CRT | ApiConsts.CREATED)
+                    .setProp(key, valid)
+            );
+            assertThat(ctrlConf.getProp(key)).isEqualTo(valid);
+        }
+    }
+
+    @Test
     public void setNonWhitelistedPropFails() throws Exception
     {
         evaluateTest(

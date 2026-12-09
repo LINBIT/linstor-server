@@ -64,6 +64,7 @@ import com.linbit.linstor.tasks.AutoDbExportTask;
 import com.linbit.linstor.tasks.AutoDiskfulTask;
 import com.linbit.linstor.tasks.AutoSnapshotTask;
 import com.linbit.linstor.tasks.BalanceResourcesTask;
+import com.linbit.linstor.tasks.CbtSessionCleanupTask;
 import com.linbit.linstor.tasks.LogArchiveTask;
 import com.linbit.linstor.tasks.PingTask;
 import com.linbit.linstor.tasks.QsiClearCacheTask;
@@ -145,6 +146,7 @@ public final class Controller
     private final UpdateSpaceInfoTask updateSpaceInfoTask;
     private final QsiClearCacheTask qsiClearCache;
     private final AutoDbExportTask autoDbExportTask;
+    private final CbtSessionCleanupTask cbtSessionCleanupTask;
 
     private final DebugConsoleCreator debugConsoleCreator;
     private final ControllerNetComInitializer controllerNetComInitializer;
@@ -187,6 +189,7 @@ public final class Controller
         BalanceResourcesTask balanceResourcesTaskRef,
         QsiClearCacheTask qsiClearCacheRef,
         AutoDbExportTask autoDbExportTaskRef,
+        CbtSessionCleanupTask cbtSessionCleanupTaskRef,
         DebugConsoleCreator debugConsoleCreatorRef,
         ControllerNetComInitializer controllerNetComInitializerRef,
         SpecialSatelliteProcessManager specialStltTargetProcessManagerRef,
@@ -221,6 +224,7 @@ public final class Controller
         balanceResourcesTask = balanceResourcesTaskRef;
         qsiClearCache = qsiClearCacheRef;
         autoDbExportTask = autoDbExportTaskRef;
+        cbtSessionCleanupTask = cbtSessionCleanupTaskRef;
         debugConsoleCreator = debugConsoleCreatorRef;
         controllerNetComInitializer = controllerNetComInitializerRef;
         specStltTargetProcessManager = specialStltTargetProcessManagerRef;
@@ -282,6 +286,7 @@ public final class Controller
             taskScheduleService.addTask(updateSpaceInfoTask);
             taskScheduleService.addTask(qsiClearCache);
             taskScheduleService.addTask(autoDbExportTask);
+            taskScheduleService.addTask(cbtSessionCleanupTask);
 
             systemServicesMap.put(controllerDb.getInstanceName(), controllerDb);
             systemServicesMap.put(taskScheduleService.getInstanceName(), taskScheduleService);

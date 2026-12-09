@@ -7,12 +7,14 @@ import com.linbit.linstor.backupshipping.BackupShippingUtils;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler.CbtSessionInfo;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler.IdleCbtSession;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotDeleteApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotRestoreApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotRollbackApiCallHandler;
+import com.linbit.linstor.core.apicallhandler.controller.helpers.CbtSessionActivityTracker;
 import com.linbit.linstor.core.apicallhandler.controller.req.CreateMultiSnapRequest;
 import com.linbit.linstor.core.apicallhandler.controller.req.CreateMultiSnapRequest.SnapReq;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
@@ -53,6 +55,7 @@ import jakarta.inject.Provider;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -68,6 +71,7 @@ import org.junit.Test;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.stubbing.Answer;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.scheduler.VirtualTimeScheduler;
@@ -89,6 +93,7 @@ public class SnapshotApiTest extends ApiTestBase
     private static final String SHARED_RSC_NAME = "SharedRsc";
     private static final String SHARED_SP_NAME = "SharedPool";
     private static final String SHARED_SPACE_NAME = "SharedSpace";
+    private static final long CBT_SESSION_STARTED = 1_700_000_000_000L;
 
     @Inject
     private Provider<CtrlSnapshotCrtApiCallHandler> snapCrtApiCallHandlerProvider;
@@ -104,6 +109,8 @@ public class SnapshotApiTest extends ApiTestBase
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
     @Inject
     private ResourceStateEvent resourceStateEvent;
+    @Inject
+    private CbtSessionActivityTracker cbtSessionActivityTracker;
 
 
     @Mock
@@ -641,6 +648,8 @@ public class SnapshotApiTest extends ApiTestBase
         satelliteState.setOnResource(testRscName, SatelliteResourceState::setInUse, Boolean.TRUE);
         satelliteState2.setOnResource(testRscName, SatelliteResourceState::setInUse, Boolean.FALSE);
         stubCbtSessionOpen(mockSatellite2);
+        long timeoutMs = TimeUnit.MINUTES.toMillis(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        long startedMs = scheduler.now(TimeUnit.MILLISECONDS);
 
         CbtSessionInfo info = cbtSessionApiCallHandlerProvider.get()
             .startSession(TEST_RSC_NAME, TEST_SNAP_NAME, null)
@@ -649,6 +658,9 @@ public class SnapshotApiTest extends ApiTestBase
 
         assertThat(info).isNotNull();
         assertThat(info.nodeName()).isEqualTo(TEST_NODE_2_NAME);
+        // the start request is an activity
+        assertThat(info.expiresAt())
+            .isBetween(startedMs + timeoutMs, scheduler.now(TimeUnit.MILLISECONDS) + timeoutMs);
         Mockito.verify(mockSatellite, Mockito.never())
             .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_OPEN), Mockito.any());
         // the data is read where the snapshot is, no diskless replica
@@ -752,6 +764,340 @@ public class SnapshotApiTest extends ApiTestBase
             satelliteRef.apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_OPEN), Mockito.any())
         )
             .thenAnswer(ignored -> Flux.just(new ByteArrayInputStream(answer)));
+    }
+
+    /*
+     * CBT session idle timeout tests
+     */
+
+    @Test
+    public void cbtSessionIdleIsFinished() throws Exception
+    {
+        ResourceName tmpRscName = deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+
+        // seen the first time (as after a controller restart): active now
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN - 1);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(1);
+
+        List<IdleCbtSession> idleSessions = handler.findIdleSessions();
+        assertThat(idleSessions).hasSize(1);
+        IdleCbtSession idleSession = idleSessions.get(0);
+        assertThat(idleSession.rscName()).isEqualTo(testRscName);
+        assertThat(idleSession.snapName()).isEqualTo(testSnapName);
+        assertThat(idleSession.tmpRscName()).isEqualTo(tmpRscName);
+        assertThat(idleSession.nodeNames()).containsExactly(testNodeName);
+        assertThat(idleSession.idleMs())
+            .isEqualTo(TimeUnit.MINUTES.toMillis(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN));
+
+        finishIdleCbtSession(idleSession);
+
+        Mockito.verify(mockSatellite)
+            .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_CLOSE), Mockito.any());
+        assertThat(rscDfnMap.get(tmpRscName)).isNull();
+        assertThat(getCbtSessionMark()).isNull();
+        assertThat(handler.findIdleSessions()).isEmpty();
+    }
+
+    @Test
+    public void cbtSessionWithOpenDeviceIsNotIdle() throws Exception
+    {
+        ResourceName tmpRscName = deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+        reportCbtSessionDevice(tmpRscName, true);
+
+        assertThat(handler.findIdleSessions()).isEmpty();
+        // a full backup reads the device for hours without any request
+        advanceMinutes(5 * CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        // the session expires a timeout after the device is closed, which is now at the earliest
+        assertThat(showCbtSession().expiresAt())
+            .isEqualTo(TimeUnit.MINUTES.toMillis(6 * CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN));
+
+        // the timeout starts when the device is closed
+        reportCbtSessionDevice(tmpRscName, false);
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN - 1);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(1);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionDeviceOpenedBetweenChecksIsNotIdle() throws Exception
+    {
+        ResourceName tmpRscName = deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+        assertThat(handler.findIdleSessions()).isEmpty();
+
+        advanceMinutes(20);
+        // opened and closed again before anybody looked at the resource: the ResourceStateEventHandler notes the open
+        cbtSessionActivityTracker.deviceOpened(tmpRscName);
+
+        advanceMinutes(20);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(10);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionWithOfflineNodeIsNotIdle() throws Exception
+    {
+        deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+        assertThat(handler.findIdleSessions()).isEmpty();
+
+        // nobody reports whether the device is read, and the temporary resource could not be deleted either
+        setSatelliteOnline(mockSatellite, false);
+        advanceMinutes(2 * CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        assertThat(handler.findIdleSessions()).isEmpty();
+
+        setSatelliteOnline(mockSatellite, true);
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN - 1);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(1);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionShowIsNoActivity() throws Exception
+    {
+        deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+        long timeoutMs = TimeUnit.MINUTES.toMillis(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        // active now
+        assertThat(handler.findIdleSessions()).isEmpty();
+
+        // a monitoring tool polling the session must not keep the session of a crashed integration alive
+        advanceMinutes(20);
+        CbtSessionInfo session = showCbtSession();
+        assertThat(session.startedAt()).isEqualTo(CBT_SESSION_STARTED);
+        assertThat(session.expiresAt()).isEqualTo(timeoutMs);
+
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN - 21);
+        assertThat(showCbtSession().expiresAt()).isEqualTo(timeoutMs);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(1);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionRunningExtentsRequestIsNotIdle() throws Exception
+    {
+        deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+        // a dump that takes its time
+        Mockito.when(
+            mockSatellite.apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_EXTENTS), Mockito.any())
+        )
+            .thenReturn(Flux.never());
+
+        Disposable extentsRequest = handler
+            .getExtents(
+                TEST_RSC_NAME,
+                TEST_SNAP_NAME,
+                0,
+                0,
+                CtrlCbtSessionApiCallHandler.DEFAULT_MAX_EXTENTS,
+                CtrlCbtSessionApiCallHandler.EXTENTS_MODE_DIRTY
+            )
+            .contextWrite(contextWrite())
+            .subscribe();
+        Mockito.verify(mockSatellite, Mockito.timeout(10_000))
+            .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_EXTENTS), Mockito.any());
+
+        advanceMinutes(2 * CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        assertThat(handler.findIdleSessions()).isEmpty();
+
+        // the timeout starts when the request ends, however it ends
+        extentsRequest.dispose();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN - 1);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(1);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionIdleTimeoutProperty() throws Exception
+    {
+        deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+        assertThat(handler.findIdleSessions()).isEmpty();
+
+        enterScope();
+        ctrlConf.setProp(ApiConsts.KEY_CBT_SESSION_IDLE_TIMEOUT, "5m", ApiConsts.NAMESPC_CBT);
+        commitAndCleanUp(true);
+        inScope = false;
+        advanceMinutes(4);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(1);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+
+        // the resource group overrides the controller
+        setCbtSessionIdleTimeout(rscDfnMap.get(testRscName).getResourceGroup().getProps(), "9m60s");
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(5);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+
+        // the resource definition overrides both, 0 disables the timeout
+        setCbtSessionIdleTimeout(rscDfnMap.get(testRscName).getProps(), "0");
+        advanceMinutes(24 * 60);
+        assertThat(handler.findIdleSessions()).isEmpty();
+        assertThat(showCbtSession().expiresAt()).isNull();
+
+        // the idle time went on meanwhile
+        setCbtSessionIdleTimeout(rscDfnMap.get(testRscName).getProps(), "1h");
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionIdleWithoutTmpRscDfnIsFinished() throws Exception
+    {
+        deployTestResource(DeviceProviderKind.LVM_THIN);
+        satelliteOnline();
+        evaluateTest(
+            new CreateSnapshotCall(ApiConsts.CREATED, ApiConsts.MODIFIED, ApiConsts.MODIFIED, ApiConsts.MODIFIED)
+                .setFlags(ApiConsts.FLAG_CBT)
+        );
+        // the temporary resource definition was deleted behind the session's back: the snapshot is still protected
+        openCbtSession("TestRsc_cbt_000000");
+        stubCbtSessionClose();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        List<IdleCbtSession> idleSessions = handler.findIdleSessions();
+        assertThat(idleSessions).hasSize(1);
+        assertThat(idleSessions.get(0).nodeNames()).isEmpty();
+
+        finishIdleCbtSession(idleSessions.get(0));
+
+        Mockito.verify(mockSatellite)
+            .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_CLOSE), Mockito.any());
+        assertThat(getCbtSessionMark()).isNull();
+    }
+
+    @Test
+    public void cbtSessionIdleFinishFailureIsRetriedAfterTimeout() throws Exception
+    {
+        ResourceName tmpRscName = deployIdleCbtSession();
+        // lets the deletion of the temporary resource definition fail
+        createSnapDfn(tmpRscName.displayValue, "blocker");
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        List<IdleCbtSession> idleSessions = handler.findIdleSessions();
+        assertThat(idleSessions).hasSize(1);
+
+        // the failure is logged, the background flux must not fail
+        finishIdleCbtSession(idleSessions.get(0));
+
+        assertThat(getCbtSessionMark()).isEqualTo(tmpRscName.displayValue);
+        assertThat(rscDfnMap.get(tmpRscName)).isNotNull();
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        assertThat(handler.findIdleSessions()).hasSize(1);
+    }
+
+    @Test
+    public void cbtSessionUsedSinceFoundIdleIsKept() throws Exception
+    {
+        ResourceName tmpRscName = deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        List<IdleCbtSession> idleSessions = handler.findIdleSessions();
+        assertThat(idleSessions).hasSize(1);
+
+        // the integration is back before the session gets finished: it opened a device (and closed it again)
+        cbtSessionActivityTracker.deviceOpened(tmpRscName);
+        finishIdleCbtSession(idleSessions.get(0));
+
+        assertThat(getCbtSessionMark()).isEqualTo(tmpRscName.displayValue);
+        assertThat(rscDfnMap.get(tmpRscName)).isNotNull();
+        Mockito.verify(mockSatellite, Mockito.never())
+            .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_CLOSE), Mockito.any());
+    }
+
+    @Test
+    public void cbtSessionFinishedInBetweenIsNotFinishedAgain() throws Exception
+    {
+        deployIdleCbtSession();
+        CtrlCbtSessionApiCallHandler handler = cbtSessionApiCallHandlerProvider.get();
+
+        assertThat(handler.findIdleSessions()).isEmpty();
+        advanceMinutes(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        List<IdleCbtSession> idleSessions = handler.findIdleSessions();
+        assertThat(idleSessions).hasSize(1);
+
+        handler.finishSession(TEST_RSC_NAME, TEST_SNAP_NAME).contextWrite(contextWrite()).blockLast();
+        Mockito.clearInvocations(mockSatellite);
+        finishIdleCbtSession(idleSessions.get(0));
+
+        Mockito.verify(mockSatellite, Mockito.never())
+            .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_CLOSE), Mockito.any());
+        assertThat(getCbtSessionMark()).isNull();
+    }
+
+    /**
+     * A CBT session as starting it leaves it behind: the temporary resource deployed on the test node, its device
+     * closed.
+     */
+    private ResourceName deployIdleCbtSession() throws Exception
+    {
+        deployTestResource(DeviceProviderKind.LVM_THIN);
+        satelliteOnline();
+        evaluateTest(
+            new CreateSnapshotCall(ApiConsts.CREATED, ApiConsts.MODIFIED, ApiConsts.MODIFIED, ApiConsts.MODIFIED)
+                .setFlags(ApiConsts.FLAG_CBT)
+        );
+        ResourceName tmpRscName = deployCbtSessionRsc("TestRsc_cbt_000000");
+
+        enterScope();
+        Props tmpProps = rscDfnMap.get(tmpRscName).getProps();
+        String cbtNamespace = InternalApiConsts.NAMESPC_INTERNAL_CBT;
+        tmpProps.setProp(InternalApiConsts.KEY_CBT_SESSION_SOURCE_RSC, TEST_RSC_NAME, cbtNamespace);
+        tmpProps.setProp(InternalApiConsts.KEY_CBT_SESSION_SNAPSHOT, TEST_SNAP_NAME, cbtNamespace);
+        tmpProps.setProp(InternalApiConsts.KEY_CBT_SESSION_NODE, TEST_NODE_NAME, cbtNamespace);
+        tmpProps.setProp(InternalApiConsts.KEY_CBT_SESSION_SNAPSHOT_NODE, TEST_NODE_NAME, cbtNamespace);
+        tmpProps.setProp(InternalApiConsts.KEY_CBT_SESSION_STARTED, Long.toString(CBT_SESSION_STARTED), cbtNamespace);
+        commitAndCleanUp(true);
+        inScope = false;
+
+        reportCbtSessionDevice(tmpRscName, false);
+        return tmpRscName;
+    }
+
+    private void setCbtSessionIdleTimeout(Props propsRef, String timeoutRef) throws Exception
+    {
+        enterScope();
+        propsRef.setProp(ApiConsts.KEY_CBT_SESSION_IDLE_TIMEOUT, timeoutRef, ApiConsts.NAMESPC_CBT);
+        commitAndCleanUp(true);
+        inScope = false;
+    }
+
+    private CbtSessionInfo showCbtSession()
+    {
+        return cbtSessionApiCallHandlerProvider.get()
+            .showSession(TEST_RSC_NAME, TEST_SNAP_NAME)
+            .contextWrite(contextWrite())
+            .block();
+    }
+
+    private void finishIdleCbtSession(IdleCbtSession idleSessionRef)
+    {
+        cbtSessionApiCallHandlerProvider.get()
+            .finishIdleSession(idleSessionRef)
+            .contextWrite(contextWrite())
+            .blockLast();
+    }
+
+    private void advanceMinutes(long minutes)
+    {
+        ((VirtualTimeScheduler) scheduler).advanceTimeBy(Duration.ofMinutes(minutes));
     }
 
     /**

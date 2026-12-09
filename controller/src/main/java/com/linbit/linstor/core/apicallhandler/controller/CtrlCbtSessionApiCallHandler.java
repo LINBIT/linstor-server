@@ -3,6 +3,7 @@ package com.linbit.linstor.core.apicallhandler.controller;
 import com.linbit.ImplementationError;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.LinstorParsingUtils;
+import com.linbit.linstor.PriorityProps;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCallRc;
 import com.linbit.linstor.api.ApiCallRcImpl;
@@ -11,6 +12,7 @@ import com.linbit.linstor.api.pojo.ResourceWithPayloadPojo;
 import com.linbit.linstor.api.pojo.RscPojo;
 import com.linbit.linstor.api.protobuf.ProtoDeserializationUtils;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
+import com.linbit.linstor.core.apicallhandler.controller.helpers.CbtSessionActivityTracker;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.identifier.NodeName;
@@ -22,6 +24,8 @@ import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.Volume;
+import com.linbit.linstor.core.repository.ResourceDefinitionRepository;
+import com.linbit.linstor.core.repository.SystemConfRepository;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.event.EventWaiter;
 import com.linbit.linstor.event.ObjectIdentifier;
@@ -42,6 +46,7 @@ import com.linbit.linstor.proto.javainternal.s2c.MsgIntCbtSessionOuterClass.MsgI
 import com.linbit.linstor.storage.kinds.DeviceLayerKind;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
+import com.linbit.utils.TimeUtils;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -52,9 +57,13 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import com.google.protobuf.Message;
 import reactor.core.publisher.Flux;
@@ -111,6 +120,21 @@ import reactor.core.scheduler.Scheduler;
  *
  * <p>The temporary resource definition can be deleted or broken behind the session's back (e.g. a replica deleted):
  * show and extents requests then fail, finishing still cleans up (the close request does not depend on it).</p>
+ *
+ * <p>Idle sessions: an integration that crashed never finishes its session. The {@code CbtSessionCleanupTask}
+ * therefore finishes the sessions that had no activity for longer than {@link ApiConsts#KEY_CBT_SESSION_IDLE_TIMEOUT}
+ * ({@link #findIdleSessions}, {@link #finishIdleSession}). A session is active
+ * <ul>
+ *   <li>while a start or extents request of it is running and whenever an extents request arrives. Showing a
+ *     session is no activity: a monitoring tool or a second integration that only looks at a session must not keep
+ *     the session of a crashed integration alive,</li>
+ *   <li>while a device of its temporary resource is reported as open, and</li>
+ *   <li>while a node of its temporary resource is offline: the controller cannot tell whether the devices are read
+ *     then, and the deletion would not get through either.</li>
+ * </ul>
+ * The {@link CbtSessionActivityTracker} keeps the time of the last activity in memory, so a controller restart
+ * restarts the timeouts. Satellites report a device as open only if it stayed open for a moment: an integration
+ * that reads with many short opens and without any extents request in between looks idle.</p>
  */
 @Singleton
 public class CtrlCbtSessionApiCallHandler
@@ -126,6 +150,8 @@ public class CtrlCbtSessionApiCallHandler
     private static final long KIB = 1024;
     /** How long finishing a session waits for its devices to be reported as closed */
     public static final Duration DEVICES_CLOSED_TIMEOUT = Duration.ofSeconds(10);
+    /** Default of {@link ApiConsts#KEY_CBT_SESSION_IDLE_TIMEOUT} in minutes */
+    public static final long DEFAULT_IDLE_TIMEOUT_MIN = 30;
     private static final String VAL_DRBD_QUORUM_OFF = "off";
 
     /** namespaces of the source's properties that would make LINSTOR act on the temporary resource on its own */
@@ -150,6 +176,9 @@ public class CtrlCbtSessionApiCallHandler
     private final EventWaiter eventWaiter;
     private final ResourceStateEvent resourceStateEvent;
     private final Scheduler scheduler;
+    private final CbtSessionActivityTracker activityTracker;
+    private final ResourceDefinitionRepository rscDfnRepo;
+    private final SystemConfRepository systemConfRepo;
 
     @Inject
     public CtrlCbtSessionApiCallHandler(
@@ -166,7 +195,10 @@ public class CtrlCbtSessionApiCallHandler
         CtrlRscDfnDeleteApiCallHandler ctrlRscDfnDeleteApiCallHandlerRef,
         EventWaiter eventWaiterRef,
         ResourceStateEvent resourceStateEventRef,
-        Scheduler schedulerRef
+        Scheduler schedulerRef,
+        CbtSessionActivityTracker activityTrackerRef,
+        ResourceDefinitionRepository rscDfnRepoRef,
+        SystemConfRepository systemConfRepoRef
     )
     {
         errorReporter = errorReporterRef;
@@ -183,6 +215,9 @@ public class CtrlCbtSessionApiCallHandler
         eventWaiter = eventWaiterRef;
         resourceStateEvent = resourceStateEventRef;
         scheduler = schedulerRef;
+        activityTracker = activityTrackerRef;
+        rscDfnRepo = rscDfnRepoRef;
+        systemConfRepo = systemConfRepoRef;
     }
 
     /**
@@ -210,19 +245,28 @@ public class CtrlCbtSessionApiCallHandler
         )
             .next()
             .flatMap(
-                prepared -> deploySession(prepared)
-                    .then(sendSessionRequest(prepared.snapNode, InternalApiConsts.API_REQUEST_CBT_SESSION_OPEN,
-                        rscName, snapName))
-                    .then(showSession(rscNameStr, snapNameStr))
-                    .onErrorResume(
-                        exc -> cleanupSession(rscName, snapName)
-                            .onErrorResume(cleanupExc ->
-                            {
-                                errorReporter.reportError(cleanupExc);
-                                return Flux.empty();
-                            })
-                            .then(Mono.error(exc))
-                    )
+                // starting can take long (a thick restore copies the whole snapshot): not idle until it is done
+                prepared -> Mono.using(
+                    () ->
+                    {
+                        activityTracker.requestStarted(prepared.tmpRscName);
+                        return prepared.tmpRscName;
+                    },
+                    ignored -> deploySession(prepared)
+                        .then(sendSessionRequest(prepared.snapNode, InternalApiConsts.API_REQUEST_CBT_SESSION_OPEN,
+                            rscName, snapName))
+                        .then(showSession(rscNameStr, snapNameStr))
+                        .onErrorResume(
+                            exc -> cleanupSession(rscName, snapName)
+                                .onErrorResume(cleanupExc ->
+                                {
+                                    errorReporter.reportError(cleanupExc);
+                                    return Flux.empty();
+                                })
+                                .then(Mono.error(exc))
+                        ),
+                    activityTracker::requestFinished
+                )
             );
     }
 
@@ -279,6 +323,173 @@ public class CtrlCbtSessionApiCallHandler
                     )
                 )
             );
+    }
+
+    /**
+     * The sessions that had no activity for longer than their idle timeout. Also notes the activity that only shows
+     * up here (open devices, offline nodes) and forgets the sessions that are gone.
+     *
+     * <p>The caller has to hold the read locks of the nodes map and the resource definition map.</p>
+     */
+    public List<IdleCbtSession> findIdleSessions()
+    {
+        List<IdleCbtSession> idleSessions = new ArrayList<>();
+        Set<ResourceName> tmpRscNames = new HashSet<>();
+        for (ResourceDefinition rscDfn : rscDfnRepo.getMapForView().values())
+        {
+            for (SnapshotDefinition snapDfn : rscDfn.getSnapshotDfns())
+            {
+                @Nullable ResourceName tmpRscName = getSessionRscNameOrNull(snapDfn);
+                if (tmpRscName != null)
+                {
+                    tmpRscNames.add(tmpRscName);
+                    @Nullable IdleCbtSession idleSession = getIdleSession(snapDfn, tmpRscName);
+                    if (idleSession != null)
+                    {
+                        idleSessions.add(idleSession);
+                    }
+                }
+            }
+        }
+        activityTracker.retainAll(tmpRscNames);
+        return idleSessions;
+    }
+
+    /**
+     * Finishes the session as {@link #finishSession} does, unless it was finished or active since it was found. A
+     * failure is only logged: the session then counts as active, so that it is found again after another timeout.
+     */
+    public Flux<ApiCallRc> finishIdleSession(IdleCbtSession idleSessionRef)
+    {
+        ResourceName rscName = idleSessionRef.rscName;
+        SnapshotName snapName = idleSessionRef.snapName;
+        ResourceName tmpRscName = idleSessionRef.tmpRscName;
+        return scopeRunner.fluxInTransactionlessScope(
+            "Finish idle CBT session",
+            lockGuardFactory.createDeferred().read(LockObj.NODES_MAP, LockObj.RSC_DFN_MAP).build(),
+            () ->
+            {
+                Flux<ApiCallRc> flux = Flux.empty();
+                @Nullable SnapshotDefinition snapDfn = ctrlApiDataLoader.loadSnapshotDfnOrNull(rscName, snapName);
+                if (snapDfn != null && tmpRscName.equals(getSessionRscNameOrNull(snapDfn)))
+                {
+                    @Nullable IdleCbtSession idleSession = getIdleSession(snapDfn, tmpRscName);
+                    if (idleSession != null)
+                    {
+                        errorReporter.logInfo(
+                            "CBT session of snapshot '%s' of resource '%s' (temporary resource '%s') is idle for " +
+                                "%s, finishing it",
+                            snapName.displayValue,
+                            rscName.displayValue,
+                            tmpRscName.displayValue,
+                            TimeUtils.formatDuration(Duration.ofMillis(idleSession.idleMs))
+                        );
+                        flux = cleanupSession(rscName, snapName);
+                    }
+                }
+                return flux;
+            }
+        )
+            .onErrorResume(exc ->
+            {
+                activityTracker.touch(tmpRscName);
+                if (exc instanceof ApiRcException apiRcExc)
+                {
+                    // e.g. a device that is open although it was not reported as such
+                    errorReporter.logWarning(
+                        "Finishing the idle CBT session of snapshot '%s' of resource '%s' failed: %s",
+                        snapName.displayValue,
+                        rscName.displayValue,
+                        apiRcExc.getApiCallRc()
+                            .stream()
+                            .map(ApiCallRc.RcEntry::getMessage)
+                            .collect(Collectors.joining("; "))
+                    );
+                }
+                else
+                {
+                    errorReporter.reportError(exc);
+                }
+                return Flux.empty();
+            });
+    }
+
+    /**
+     * Returns the session if it is idle for longer than its timeout.
+     */
+    private @Nullable IdleCbtSession getIdleSession(SnapshotDefinition snapDfn, ResourceName tmpRscName)
+    {
+        @Nullable IdleCbtSession ret = null;
+        @Nullable ResourceDefinition tmpRscDfn = ctrlApiDataLoader.loadRscDfnOrNull(tmpRscName);
+        long idleMs = getIdleMs(tmpRscName, tmpRscDfn);
+        long timeoutMs = getIdleTimeoutMs(snapDfn.getResourceDefinition());
+        if (timeoutMs > 0 && idleMs >= timeoutMs)
+        {
+            List<NodeName> nodeNames = new ArrayList<>();
+            if (tmpRscDfn != null)
+            {
+                Iterator<Resource> rscIt = tmpRscDfn.iterateResource();
+                while (rscIt.hasNext())
+                {
+                    nodeNames.add(rscIt.next().getNode().getName());
+                }
+            }
+            ret = new IdleCbtSession(snapDfn.getResourceName(), snapDfn.getName(), tmpRscName, nodeNames, idleMs);
+        }
+        return ret;
+    }
+
+    /**
+     * Returns for how many milliseconds the session is idle. A session that is in use in a way only the resource
+     * states tell (see the class comment) is noted as active first.
+     */
+    private long getIdleMs(ResourceName tmpRscName, @Nullable ResourceDefinition tmpRscDfn)
+    {
+        boolean inUse = false;
+        if (tmpRscDfn != null)
+        {
+            Iterator<Resource> rscIt = tmpRscDfn.iterateResource();
+            while (rscIt.hasNext() && !inUse)
+            {
+                inUse = !rscIt.next().getNode().getPeer().isOnline();
+            }
+            inUse = inUse || tmpRscDfn.anyResourceInUseOrOpen().isPresent();
+        }
+        long idleMs;
+        if (inUse)
+        {
+            activityTracker.touch(tmpRscName);
+            idleMs = 0;
+        }
+        else
+        {
+            idleMs = activityTracker.getIdleMs(tmpRscName);
+        }
+        return idleMs;
+    }
+
+    /**
+     * The idle timeout of the sessions of the given (source) resource definition in milliseconds, 0 if disabled.
+     */
+    private long getIdleTimeoutMs(ResourceDefinition rscDfn)
+    {
+        @Nullable String timeoutStr;
+        try
+        {
+            timeoutStr = new PriorityProps(
+                rscDfn.getProps(),
+                rscDfn.getResourceGroup().getProps(),
+                systemConfRepo.getCtrlConfForView()
+            ).getProp(ApiConsts.KEY_CBT_SESSION_IDLE_TIMEOUT, ApiConsts.NAMESPC_CBT);
+        }
+        catch (InvalidKeyException exc)
+        {
+            throw new ImplementationError(exc);
+        }
+        // a duration like "40m" or "0", as the property rules ensure. A number without unit has no meaning here
+        return timeoutStr == null ?
+            TimeUnit.MINUTES.toMillis(DEFAULT_IDLE_TIMEOUT_MIN) :
+            TimeUtils.parseDuration(timeoutStr, null).toMillis();
     }
 
     private PreparedSession prepareSessionInTransaction(
@@ -693,11 +904,16 @@ public class CtrlCbtSessionApiCallHandler
                 );
                 if (snapDfn != null)
                 {
+                    @Nullable ResourceName tmpRscName = getSessionRscNameOrNull(snapDfn);
                     snapDfn.getSnapDfnProps().removeProp(
                         InternalApiConsts.KEY_CBT_SESSION,
                         InternalApiConsts.NAMESPC_INTERNAL_CBT
                     );
                     ctrlTransactionHelper.commit();
+                    if (tmpRscName != null)
+                    {
+                        activityTracker.remove(tmpRscName);
+                    }
                 }
                 return Flux.<ApiCallRc>empty();
             }
@@ -747,11 +963,21 @@ public class CtrlCbtSessionApiCallHandler
                 vlm.getVolumeDefinition().getVolumeSize();
             volumes.add(new CbtSessionVolumeInfo(vlm.getVolumeNumber().value, vlm.getDevicePath(), sizeKib * KIB));
         }
+        long idleTimeoutMs = getIdleTimeoutMs(snapDfn.getResourceDefinition());
+        @Nullable Long expiresAt = null;
+        if (idleTimeoutMs > 0)
+        {
+            // showing is no activity (see the class comment), a running start request is
+            long idleMs = getIdleMs(LinstorParsingUtils.asRscName(tmpRscNameStr), tmpRscDfn);
+            expiresAt = scheduler.now(TimeUnit.MILLISECONDS) - idleMs + idleTimeoutMs;
+        }
         return new CbtSessionInfo(
             tmpRscNameStr,
             sessionNodeStr,
             getRequiredProp(snapDfn.getSnapDfnProps(), ApiConsts.KEY_CBT_ID, ApiConsts.NAMESPC_CBT),
-            volumes
+            volumes,
+            Long.parseLong(getRequiredProp(tmpProps, InternalApiConsts.KEY_CBT_SESSION_STARTED)),
+            expiresAt
         );
     }
 
@@ -798,6 +1024,8 @@ public class CtrlCbtSessionApiCallHandler
         SnapshotName snapName = LinstorParsingUtils.asSnapshotName(snapNameStr);
         SnapshotDefinition snapDfn = loadSnapDfn(rscName, snapName);
         String tmpRscNameStr = getSessionRscName(snapDfn);
+        ResourceName tmpRscName = LinstorParsingUtils.asRscName(tmpRscNameStr);
+        activityTracker.touch(tmpRscName);
         if (snapDfn.getSnapshotVolumeDefinition(LinstorParsingUtils.asVlmNr(vlmNr)) == null)
         {
             throw new ApiRcException(
@@ -822,10 +1050,19 @@ public class CtrlCbtSessionApiCallHandler
                 .setMode(mode)
                 .build()
         );
-        return peer.apiCall(InternalApiConsts.API_REQUEST_CBT_EXTENTS, reqMsg)
-            .onErrorMap(PeerNotConnectedException.class, exc -> notConnected(snapNodeName))
-            .switchIfEmpty(Flux.error(() -> notConnected(snapNodeName)))
-            .map(this::parseExtents);
+        // a dump can take minutes: not idle until the satellite answered
+        return Flux.using(
+            () ->
+            {
+                activityTracker.requestStarted(tmpRscName);
+                return tmpRscName;
+            },
+            ignored -> peer.apiCall(InternalApiConsts.API_REQUEST_CBT_EXTENTS, reqMsg)
+                .onErrorMap(PeerNotConnectedException.class, exc -> notConnected(snapNodeName))
+                .switchIfEmpty(Flux.error(() -> notConnected(snapNodeName)))
+                .map(this::parseExtents),
+            activityTracker::requestFinished
+        );
     }
 
     private CbtExtentsInfo parseExtents(ByteArrayInputStream dataIn)
@@ -953,6 +1190,12 @@ public class CtrlCbtSessionApiCallHandler
         return tmpRscNameStr;
     }
 
+    private static @Nullable ResourceName getSessionRscNameOrNull(SnapshotDefinition snapDfn)
+    {
+        @Nullable String tmpRscNameStr = getProp(snapDfn.getSnapDfnProps(), InternalApiConsts.KEY_CBT_SESSION);
+        return tmpRscNameStr == null ? null : LinstorParsingUtils.asRscName(tmpRscNameStr);
+    }
+
     private ResourceDefinition loadTmpRscDfn(String tmpRscNameStr)
     {
         @Nullable ResourceDefinition tmpRscDfn = ctrlApiDataLoader.loadRscDfnOrNull(tmpRscNameStr);
@@ -1040,11 +1283,35 @@ public class CtrlCbtSessionApiCallHandler
     {
     }
 
+    /**
+     * A session as the show request returns it.
+     *
+     * @param startedAt start of the session, epoch milliseconds
+     * @param expiresAt when the session is finished automatically unless it is active until then, epoch
+     *     milliseconds; null without an idle timeout
+     */
     public record CbtSessionInfo(
         String rscName,
         String nodeName,
         String cbtId,
-        List<CbtSessionVolumeInfo> volumes
+        List<CbtSessionVolumeInfo> volumes,
+        long startedAt,
+        @Nullable Long expiresAt
+    )
+    {
+    }
+
+    /**
+     * A session without activity for longer than its idle timeout.
+     *
+     * @param nodeNames the nodes of the temporary resource
+     */
+    public record IdleCbtSession(
+        ResourceName rscName,
+        SnapshotName snapName,
+        ResourceName tmpRscName,
+        List<NodeName> nodeNames,
+        long idleMs
     )
     {
     }

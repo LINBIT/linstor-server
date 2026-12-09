@@ -159,6 +159,8 @@ public class CbtSessions
         json.resource_name = infoRef.rscName();
         json.node = infoRef.nodeName();
         json.cbt_id = infoRef.cbtId();
+        json.started_at = infoRef.startedAt();
+        json.expires_at = infoRef.expiresAt();
         json.volumes = new ArrayList<>();
         for (CbtSessionVolumeInfo vlm : infoRef.volumes())
         {
