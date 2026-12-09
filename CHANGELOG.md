@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changing a node's type is rejected if the new type needs a default diskless storage pool the node does not have
 - Controller (K8s CRD): Fixed a ConcurrentModificationException at startup that could kill the SpaceTracking
   service and get the controller restarted (GitHub #585)
+- Controller: Switching `REST/AutoHTTPS` off no longer leaves the controller without REST API until it is restarted
 
 ## [1.36.0-beta.1] - 2026-11-16
 

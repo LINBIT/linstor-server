@@ -491,6 +491,10 @@ public class GrizzlyHttpService implements SystemService
 
     private void initGrizzly(final String bindAddress, final String httpsBindAddress)
     {
+        // also called for a restart: no listener of the previous configuration may be started again
+        httpServer = null;
+        httpSslServer = null;
+
         if (keyStoreFile != null)
         {
             final URI httpsUri = URI.create(String.format("https://%s", httpsBindAddress));
