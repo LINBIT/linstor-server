@@ -1327,8 +1327,8 @@ public class CtrlApiCallHandler
                                 {
                                     anyFailed = rscState.getVolumeStates().values().stream().anyMatch(
                                         vlmState ->
-                                            vlmState.getDiskState().equalsIgnoreCase("Inconsistent") ||
-                                                vlmState.getDiskState().equalsIgnoreCase("Outdated")
+                                            "Inconsistent".equalsIgnoreCase(vlmState.getDiskState()) ||
+                                                "Outdated".equalsIgnoreCase(vlmState.getDiskState())
                                     );
                                     if (anyFailed)
                                     {

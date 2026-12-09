@@ -1,5 +1,6 @@
 package com.linbit.linstor.core.apicallhandler.controller.autoplacer;
 
+import com.linbit.ImplementationError;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiConsts;
@@ -48,6 +49,7 @@ import reactor.core.publisher.Flux;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Tests for {@link BalanceResources}.
@@ -287,6 +289,35 @@ public class BalanceResourcesTest extends GenericDbBase
             .rsc("node3").diskState(DiskState.INCONSISTENT.toString());
 
         expectBalance(0);
+    }
+
+    @Test
+    public void noDiskStateYetBlocksRscDfnTest() throws Exception
+    {
+        // a satellite reports a volume before it knows its disk state, e.g. while it is created
+        cluster().replicaCount(2)
+            .rsc("node1").diskState(null)
+            .rsc("node2").diskState(null)
+            .rsc("node3").diskState(null);
+
+        expectBalance(0);
+    }
+
+    @Test
+    public void failedRunDoesNotDisableNextRunTest() throws Exception
+    {
+        RscBuilder lastRsc = cluster().replicaCount(2)
+            .rsc("node1")
+            .rsc("node2")
+            .rsc("node3");
+        Peer peer = lastRsc.rsc.getNode().getPeer();
+        SatelliteState stltState = peer.getSatelliteState();
+        Mockito.when(peer.getSatelliteState())
+            .thenThrow(new ImplementationError("planning failed"))
+            .thenReturn(stltState);
+
+        assertThrows(ImplementationError.class, () -> balanceResources.balanceResources(TIMEOUT_SECS));
+        expectBalance(-1);
     }
 
     @Test

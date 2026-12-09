@@ -132,7 +132,7 @@ public class SatelliteResourceState
     public boolean allVolumesUpToDate()
     {
         return volumeStates.values().stream()
-            .allMatch(svs -> svs.getDiskState().equalsIgnoreCase(DiskState.UP_TO_DATE.toString()));
+            .allMatch(svs -> DiskState.UP_TO_DATE.toString().equalsIgnoreCase(svs.getDiskState()));
     }
 
     public <T> @Nullable T getFromVolume(VolumeNumber volumeNumber, Function<SatelliteVolumeState, T> getter)
