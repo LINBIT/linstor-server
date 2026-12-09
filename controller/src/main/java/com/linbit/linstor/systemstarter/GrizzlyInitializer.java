@@ -40,8 +40,6 @@ public class GrizzlyInitializer implements StartupInitializer
     public void initialize()
         throws SystemServiceStartException
     {
-        boolean restEnabled = ctrlCfg.isRestEnabled();
-
         try
         {
             @Nullable Path keyStorePath = null;
@@ -70,24 +68,24 @@ public class GrizzlyInitializer implements StartupInitializer
             keyStorePassword = ctrlCfg.getRestSecureKeystorePassword();
             trustStorePassword = ctrlCfg.getRestSecureTruststorePassword();
 
-            if (restEnabled)
-            {
-                grizzlyHttpService = new GrizzlyHttpService(
-                    injector,
-                    errorReporter,
-                    ctrlCfg.getRestBindAddressWithPort(),
-                    ctrlCfg.getRestSecureBindAddressWithPort(),
-                    keyStorePath,
-                    keyStorePassword,
-                    trustStorePath,
-                    trustStorePassword,
-                    ctrlCfg.getLogRestAccessLogPath(),
-                    ctrlCfg.getLogRestAccessMode(),
-                    ctrlCfg.getWebUiDirectory()
-                );
-                systemServicesMap.put(grizzlyHttpService.getInstanceName(), grizzlyHttpService);
-                grizzlyHttpService.start();
-            }
+            // "[http] enabled" only decides about the plain HTTP listener. Whether HTTPS is served is up to the
+            // keystore and the AutoHTTPS property, so the service is needed either way.
+            grizzlyHttpService = new GrizzlyHttpService(
+                injector,
+                errorReporter,
+                ctrlCfg.isRestEnabled(),
+                ctrlCfg.getRestBindAddressWithPort(),
+                ctrlCfg.getRestSecureBindAddressWithPort(),
+                keyStorePath,
+                keyStorePassword,
+                trustStorePath,
+                trustStorePassword,
+                ctrlCfg.getLogRestAccessLogPath(),
+                ctrlCfg.getLogRestAccessMode(),
+                ctrlCfg.getWebUiDirectory()
+            );
+            systemServicesMap.put(grizzlyHttpService.getInstanceName(), grizzlyHttpService);
+            grizzlyHttpService.start();
         }
         catch (Exception exc)
         {

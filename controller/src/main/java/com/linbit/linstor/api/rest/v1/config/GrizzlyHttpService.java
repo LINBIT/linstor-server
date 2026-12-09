@@ -88,6 +88,8 @@ public class GrizzlyHttpService implements SystemService
     private static final int GENERAL_NAME_IP = 7;
 
     private final ErrorReporter errorReporter;
+    /** Whether the plain HTTP listener is started. Does not affect the HTTPS listener. */
+    private final boolean httpEnabled;
     private final String listenAddress;
     private final String listenAddressSecure;
     private final @Nullable Path keyStoreFile;
@@ -120,6 +122,7 @@ public class GrizzlyHttpService implements SystemService
     public GrizzlyHttpService(
         Injector injector,
         ErrorReporter errorReporterRef,
+        boolean httpEnabledRef,
         String listenAddressRef,
         String listenAddressSecureRef,
         @Nullable Path keyStoreFileRef,
@@ -132,6 +135,7 @@ public class GrizzlyHttpService implements SystemService
     )
     {
         errorReporter = errorReporterRef;
+        httpEnabled = httpEnabledRef;
         listenAddress = listenAddressRef;
         listenAddressSecure = listenAddressSecureRef;
         keyStoreFile = keyStoreFileRef;
@@ -499,14 +503,17 @@ public class GrizzlyHttpService implements SystemService
         {
             final URI httpsUri = URI.create(String.format("https://%s", httpsBindAddress));
 
-            // only install a redirect handler for http
-            httpServer = GrizzlyHttpServerFactory.createHttpServer(
-                URI.create(String.format("http://%s", bindAddress)),
-                restResourceConfig,
-                false
-            );
+            if (httpEnabled)
+            {
+                // only install a redirect handler for http
+                httpServer = GrizzlyHttpServerFactory.createHttpServer(
+                    URI.create(String.format("http://%s", bindAddress)),
+                    restResourceConfig,
+                    false
+                );
 
-            addHTTPSRedirectHandler(httpServer, httpsUri.getPort());
+                addHTTPSRedirectHandler(httpServer, httpsUri.getPort());
+            }
 
             httpSslServer = GrizzlyHttpServerFactory.createHttpServer(
                 httpsUri,
@@ -573,13 +580,16 @@ public class GrizzlyHttpService implements SystemService
                         );
                     }
 
-                    // Create HTTP server with redirect to HTTPS
-                    httpServer = GrizzlyHttpServerFactory.createHttpServer(
-                        URI.create(String.format("http://%s", bindAddress)),
-                        restResourceConfig,
-                        false
-                    );
-                    addHTTPSRedirectHandler(httpServer, httpsUri.getPort());
+                    if (httpEnabled)
+                    {
+                        // Create HTTP server with redirect to HTTPS
+                        httpServer = GrizzlyHttpServerFactory.createHttpServer(
+                            URI.create(String.format("http://%s", bindAddress)),
+                            restResourceConfig,
+                            false
+                        );
+                        addHTTPSRedirectHandler(httpServer, httpsUri.getPort());
+                    }
 
                     // Create HTTPS server with self-signed certificate
                     httpSslServer = GrizzlyHttpServerFactory.createHttpServer(
@@ -609,19 +619,30 @@ public class GrizzlyHttpService implements SystemService
                 }
                 catch (Exception exc)
                 {
-                    errorReporter.logWarning(
-                        "Failed to generate self-signed certificate, falling back to HTTP only: %s",
-                        exc.getMessage()
-                    );
                     httpSslServer = null;
-                    httpServer = GrizzlyHttpServerFactory.createHttpServer(
-                        URI.create(String.format("http://%s", bindAddress)),
-                        restResourceConfig,
-                        false
-                    );
+                    if (httpEnabled)
+                    {
+                        errorReporter.logWarning(
+                            "Failed to generate self-signed certificate, falling back to HTTP only: %s",
+                            exc.getMessage()
+                        );
+                        httpServer = GrizzlyHttpServerFactory.createHttpServer(
+                            URI.create(String.format("http://%s", bindAddress)),
+                            restResourceConfig,
+                            false
+                        );
+                    }
+                    else
+                    {
+                        errorReporter.logError(
+                            "Failed to generate self-signed certificate and the HTTP listener is disabled, " +
+                                "the REST API is not available: %s",
+                            exc.getMessage()
+                        );
+                    }
                 }
             }
-            else
+            else if (httpEnabled)
             {
                 // No AutoHTTPS, no keystore - HTTP only
                 httpServer = GrizzlyHttpServerFactory.createHttpServer(
@@ -634,6 +655,18 @@ public class GrizzlyHttpService implements SystemService
                     bindAddress
                 );
             }
+            else
+            {
+                errorReporter.logWarning(
+                    "The REST API is not available: the HTTP listener is disabled, no HTTPS keystore is in use " +
+                        "and AutoHTTPS is not enabled"
+                );
+            }
+        }
+
+        if (!httpEnabled && httpSslServer != null)
+        {
+            errorReporter.logInfo("Starting HTTPS only on %s (HTTP listener is disabled)", httpsBindAddress);
         }
 
         if (restAccessLogMode != RestAccessLogMode.NO_LOG)
@@ -675,15 +708,27 @@ public class GrizzlyHttpService implements SystemService
             errorReporter.logDebug("Rest-access log turned off.");
         }
 
-        // there is either https (+ http for redirect) or just http
+        // there is either https (+ http for redirect, unless disabled) or just http
         // so we only need features enabled on the primary method
         if (httpSslServer != null)
         {
             enableFeatures(httpSslServer);
         }
-        else
+        else if (httpServer != null)
         {
             enableFeatures(httpServer);
+        }
+    }
+
+    private void startServers() throws IOException
+    {
+        if (httpServer != null)
+        {
+            httpServer.start();
+        }
+        if (httpSslServer != null)
+        {
+            httpSslServer.start();
         }
     }
 
@@ -734,16 +779,11 @@ public class GrizzlyHttpService implements SystemService
         try
         {
             initGrizzly(listenAddress, listenAddressSecure);
-            httpServer.start();
-
-            if (httpSslServer != null)
-            {
-                httpSslServer.start();
-            }
+            startServers();
         }
         catch (SocketException sexc)
         {
-            if (!httpServer.isStarted())
+            if (httpServer != null && !httpServer.isStarted())
             {
                 errorReporter.logError("Unable to start grizzly http server on " + listenAddress + ".");
             }
@@ -753,7 +793,9 @@ public class GrizzlyHttpService implements SystemService
             }
             errorReporter.reportError(sexc);
             // ipv6 failed, if it is localhost ipv6, retry ipv4
-            if (listenAddress.startsWith("[::]"))
+            // without the HTTP listener, the HTTPS address is the one that failed
+            final String failedAddress = httpEnabled ? listenAddress : listenAddressSecure;
+            if (failedAddress.startsWith("[::]"))
             {
                 URI uri = URI.create(String.format("http://%s", listenAddress));
                 URI uriSecure = URI.create(String.format("https://%s", listenAddressSecure));
@@ -761,12 +803,7 @@ public class GrizzlyHttpService implements SystemService
                 try
                 {
                     initGrizzly("0.0.0.0:" + uri.getPort(), "0.0.0.0:" + uriSecure.getPort());
-                    httpServer.start();
-
-                    if (httpSslServer != null)
-                    {
-                        httpSslServer.start();
-                    }
+                    startServers();
                 }
                 catch (IOException exc)
                 {
