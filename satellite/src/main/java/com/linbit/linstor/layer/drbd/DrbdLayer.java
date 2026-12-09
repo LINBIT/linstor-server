@@ -1909,8 +1909,9 @@ public class DrbdLayer implements DeviceLayer
                 // random yes, but make sure to use the same random for all peerslots
                 final String randomGid = GidGenerator.generateRandomGid();
                 final String day0 = getCurrentGiFromVlmDfnProp(drbdVlmData);
+                // no bitmap UUID in our own slot: DRBD reports that slot to its peers, and a sync source
+                // keeps its bitmap UUID toward us while the slot is not 0
                 localNodeIdGiBuilder.withCurrentUUID(randomGid)
-                    .withBitmapBaseDataUUID(day0)
                     .withConsistent(true)
                     .withUpToDate(true);
                 // deliberately no currentUuid, not consistent and not UpToDate.
