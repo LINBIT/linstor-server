@@ -1013,7 +1013,7 @@ public class DrbdLayer implements DeviceLayer
         return new DrbdadmAdjust(errorReporter, drbdUtils, drbdResFileUtils, drbdRscDataRef);
     }
 
-    private void runPostInitializationIfNeeded(DrbdRscData<Resource> drbdRscDataRef)
+    void runPostInitializationIfNeeded(DrbdRscData<Resource> drbdRscDataRef)
         throws StorageException
     {
         List<Integer> initializedVlmNrList = new ArrayList<>();
