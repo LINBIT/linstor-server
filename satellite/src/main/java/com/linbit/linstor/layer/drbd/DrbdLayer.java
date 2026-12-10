@@ -1028,7 +1028,9 @@ public class DrbdLayer implements DeviceLayer
         }
         if (!initializedVlmNrList.isEmpty())
         {
-            sendNotifyCtrlVlmNrsWereInitialized(drbdRscDataRef, initializedVlmNrList);
+            // The controller is notified only after the file system exists. Once it sets DRBD_INITIALIZED this
+            // method is never entered again for these volumes, so a failure below must leave the flag unset to get
+            // the file system created on the next run.
 
             // TODO we should move the mkfs outside of the devMgr, but that is a different issue/MR
             Resource rsc = drbdRscDataRef.getAbsResource();
@@ -1059,6 +1061,7 @@ public class DrbdLayer implements DeviceLayer
                     }
                 }
             }
+            sendNotifyCtrlVlmNrsWereInitialized(drbdRscDataRef, initializedVlmNrList);
         }
     }
 
@@ -1073,29 +1076,35 @@ public class DrbdLayer implements DeviceLayer
                 @Nullable DrbdResource drbdResource = drbdState.getDrbdResource(rscNameStr);
                 if (drbdResource != null)
                 {
-                    ReadyForPrimaryNotifier resourceObserver = new ReadyForPrimaryNotifier(rscNameStr, syncObj);
+                    ReadyForPrimaryNotifier resourceObserver = new ReadyForPrimaryNotifier(
+                        rscNameStr,
+                        syncObj,
+                        !drbdRscData.getAbsResource().isDrbdDiskless()
+                    );
                     drbdState.addObserver(resourceObserver, DrbdStateTracker.OBS_DISK);
-                    if (!resourceObserver.hasValidStateForPrimary(drbdResource))
+                    try
                     {
+                        // evaluate once per iteration: the events thread may change the state between two checks
+                        boolean ready = resourceObserver.hasValidStateForPrimary(drbdResource);
                         long now = System.currentTimeMillis();
                         final long waitUntil = now + HAS_VALID_STATE_FOR_PRIMARY_TIMEOUT;
-                        while (now < waitUntil)
+                        while (!ready && now < waitUntil)
                         {
                             syncObj.wait(waitUntil - now);
-                            if (resourceObserver.hasValidStateForPrimary(drbdResource))
-                            {
-                                break;
-                            }
+                            ready = resourceObserver.hasValidStateForPrimary(drbdResource);
                             now = System.currentTimeMillis();
                         }
+                        if (!ready)
+                        {
+                            throw new StorageException(
+                                "Device did not get ready within " + HAS_VALID_STATE_FOR_PRIMARY_TIMEOUT + "ms"
+                            );
+                        }
                     }
-                    if (!resourceObserver.hasValidStateForPrimary(drbdResource))
+                    finally
                     {
-                        throw new StorageException(
-                            "Device did not get ready within " + HAS_VALID_STATE_FOR_PRIMARY_TIMEOUT + "ms"
-                        );
+                        drbdState.removeObserver(resourceObserver);
                     }
-                    drbdState.removeObserver(resourceObserver);
                 }
             }
         }

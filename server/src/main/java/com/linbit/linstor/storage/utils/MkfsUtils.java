@@ -139,13 +139,14 @@ public class MkfsUtils
         {
             if (vlmData.checkFileSystem())
             {
-                vlmData.disableCheckFileSystem();
+                // the flag is cleared only once the volume is dealt with, so a failure retries on the next run
                 AbsVolume<Resource> vlm = vlmData.getVolume();
 
                 // A volume being deleted may already have lost its backing device, so never create a
                 // file system on it.
                 if (((Volume) vlm).getFlags().isSomeSet(Volume.Flags.DELETE, Volume.Flags.DRBD_DELETE))
                 {
+                    vlmData.disableCheckFileSystem();
                     continue;
                 }
 
@@ -175,6 +176,7 @@ public class MkfsUtils
                             vlmDfn.getVolumeNumber().value,
                             rscDfn.getName().displayValue
                         );
+                        vlmData.disableCheckFileSystem();
                         continue;
                     }
                     Optional<String> optFsType = MkfsUtils.hasFileSystem(
@@ -289,6 +291,7 @@ public class MkfsUtils
                     }
                     // else Check for mismatch?
                 }
+                vlmData.disableCheckFileSystem();
             }
         }
     }
