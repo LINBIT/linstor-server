@@ -9,7 +9,6 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotRestoreApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.RemoteName;
 import com.linbit.linstor.core.identifier.ResourceName;
@@ -85,10 +84,6 @@ public class SnapshotRestoreApiTest extends ApiTestBase
     private BackupInfoManager backupInfoMgr;
     @Inject
     private ResourceStateEvent resourceStateEvent;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     // dependencies of the CtrlApiCallHandler facade that no test module provides
     @Bind

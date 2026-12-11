@@ -4,7 +4,6 @@ import com.linbit.linstor.api.pojo.SchedulePojo;
 import com.linbit.linstor.api.pojo.backups.ScheduledRscsPojo;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlScheduleApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.ScheduleName;
 import com.linbit.linstor.core.objects.ResourceDefinition;
@@ -15,10 +14,8 @@ import jakarta.inject.Provider;
 
 import java.util.List;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,10 +35,6 @@ public class ScheduleApiTest extends ApiTestBase
 
     @Inject
     private Provider<CtrlScheduleApiCallHandler> scheduleApiCallHandlerProvider;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     @Before
     @Override

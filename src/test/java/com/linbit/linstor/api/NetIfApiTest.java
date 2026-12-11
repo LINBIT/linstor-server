@@ -3,7 +3,6 @@ package com.linbit.linstor.api;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.NetInterfaceName;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.objects.NetInterface;
@@ -40,10 +39,6 @@ public class NetIfApiTest extends ApiTestBase
 
     @Inject
     private Provider<CtrlApiCallHandler> ctrlApiCallHandlerProvider;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     // dependencies of the CtrlApiCallHandler facade that no test module provides
     @Bind

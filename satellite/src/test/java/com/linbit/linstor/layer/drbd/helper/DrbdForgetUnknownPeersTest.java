@@ -4,10 +4,15 @@ import com.linbit.extproc.ExtCmd;
 import com.linbit.extproc.ExtCmd.OutputData;
 import com.linbit.extproc.ExtCmdFactory;
 import com.linbit.extproc.ExtCmdFailedException;
+import com.linbit.linstor.InternalApiConsts;
+import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer;
+import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer.CtrlStltSerializerBuilder;
+import com.linbit.linstor.core.ControllerPeerConnector;
 import com.linbit.linstor.core.StltConfigAccessor;
 import com.linbit.linstor.core.apicallhandler.StltExtToolsChecker;
 import com.linbit.linstor.core.identifier.VolumeNumber;
 import com.linbit.linstor.core.objects.Resource;
+import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.types.NodeId;
 import com.linbit.linstor.layer.drbd.drbdstate.DiskState;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdResource;
@@ -15,7 +20,10 @@ import com.linbit.linstor.layer.drbd.drbdstate.DrbdStateStore;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdVolume;
 import com.linbit.linstor.layer.drbd.utils.DrbdAdm;
 import com.linbit.linstor.layer.drbd.utils.MdSuperblockBuffer;
+import com.linbit.linstor.netcom.Peer;
+import com.linbit.linstor.propscon.Props;
 import com.linbit.linstor.propscon.ReadOnlyProps;
+import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscDfnData;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdVlmData;
@@ -29,15 +37,18 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,6 +97,12 @@ public class DrbdForgetUnknownPeersTest
     private DrbdRscDfnData<Resource> rscDfnData;
     private Map<VolumeNumber, DrbdVlmData<Resource>> vlmDataMap;
     private Map<ExtTools, ExtToolsInfo> extTools;
+    private List<DrbdRscData<Resource>> rscDataList;
+    private ControllerPeerConnector ctrlPeerCon;
+    private CtrlStltSerializerBuilder resultBuilder;
+    private Peer ctrlPeer;
+    private Resource rsc;
+    private Props rscDfnProps;
 
     private DrbdForgetUnknownPeers forgetUnknownPeers;
 
@@ -104,6 +121,19 @@ public class DrbdForgetUnknownPeersTest
         rscDfnData = Mockito.mock(DrbdRscDfnData.class);
         vlmDataMap = new TreeMap<>();
         extTools = new HashMap<>();
+        ctrlPeerCon = Mockito.mock(ControllerPeerConnector.class);
+        CtrlStltSerializer ctrlStltSerializer = Mockito.mock(CtrlStltSerializer.class);
+        resultBuilder = Mockito.mock(CtrlStltSerializerBuilder.class, Mockito.RETURNS_SELF);
+        ctrlPeer = Mockito.mock(Peer.class);
+        Mockito.when(ctrlPeerCon.getControllerPeer()).thenReturn(ctrlPeer);
+        Mockito.when(ctrlStltSerializer.onewayBuilder(InternalApiConsts.API_NOTIFY_FORGET_PEERS_RESULT))
+            .thenReturn(resultBuilder);
+
+        rsc = mockRsc(false);
+        ResourceDefinition rscDfn = Mockito.mock(ResourceDefinition.class);
+        rscDfnProps = Mockito.mock(Props.class);
+        Mockito.when(rsc.getResourceDefinition()).thenReturn(rscDfn);
+        Mockito.when(rscDfn.getProps()).thenReturn(rscDfnProps);
 
         Mockito.when(extCmdFactory.create()).thenReturn(extCmd);
         Mockito.when(stltCfgAccessor.getReadonlyProps()).thenReturn(Mockito.mock(ReadOnlyProps.class));
@@ -114,12 +144,11 @@ public class DrbdForgetUnknownPeersTest
         Mockito.when(rscData.getNodeId()).thenReturn(new NodeId(LOCAL_NODE_ID));
         Mockito.when(rscData.getVlmLayerObjects()).thenReturn(vlmDataMap);
         Mockito.when(rscData.getRscDfnLayerObject()).thenReturn(rscDfnData);
+        Mockito.when(rscData.getAbsResource()).thenReturn(rsc);
 
-        DrbdRscData<Resource> peerRscData = Mockito.mock(DrbdRscData.class);
-        Mockito.when(peerRscData.getNodeId()).thenReturn(new NodeId(KNOWN_PEER_NODE_ID));
-        List<DrbdRscData<Resource>> rscDataList = new ArrayList<>();
+        rscDataList = new ArrayList<>();
         rscDataList.add(rscData);
-        rscDataList.add(peerRscData);
+        addPeer(KNOWN_PEER_NODE_ID, false);
         Mockito.when(rscDfnData.getDrbdRscDataList()).thenReturn(rscDataList);
 
         drbdKmodVersion(new ExtToolsInfo.Version(9, 3, 5));
@@ -130,7 +159,9 @@ public class DrbdForgetUnknownPeersTest
             drbdState,
             drbdAdm,
             extCmdFactory,
-            stltCfgAccessor
+            stltCfgAccessor,
+            ctrlPeerCon,
+            ctrlStltSerializer
         );
     }
 
@@ -489,6 +520,133 @@ public class DrbdForgetUnknownPeersTest
         Mockito.verify(rscData).setRunForgetPeers(false);
     }
 
+    @Test
+    public void reportsForgottenNodeIds() throws Exception
+    {
+        addVolume(0, superblock(KNOWN_PEER_NODE_ID, STALE_NODE_ID));
+        events2DiskStates(DiskState.UP_TO_DATE);
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+
+        assertReported(Set.of(STALE_NODE_ID), Set.of());
+    }
+
+    @Test
+    public void reportsNodeIdAsOccupiedIfForgetPeerFailed() throws Exception
+    {
+        byte[] superblock = superblock(KNOWN_PEER_NODE_ID, STALE_NODE_ID);
+        putPeerSlot(superblock, STALE_DISKLESS_NODE_ID, FLAGS_DISKLESS_PEER, MdSuperblockBuffer.NO_BITMAP_INDEX);
+        addVolume(0, superblock);
+        events2DiskStates(DiskState.UP_TO_DATE);
+        String[] forgetCmd = {"drbdsetup", "forget-peer", RSC_NAME, Integer.toString(STALE_NODE_ID)};
+        Mockito.doThrow(new ExtCmdFailedException(forgetCmd, new OutputData(forgetCmd, new byte[0], new byte[0], 1)))
+            .when(drbdAdm).forgetPeer(RSC_NAME, STALE_NODE_ID);
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+
+        assertReported(Set.of(STALE_DISKLESS_NODE_ID), Set.of(STALE_NODE_ID));
+    }
+
+    @Test
+    public void reportsNodeIdAsOccupiedIfVolumesAreNotAttached() throws Exception
+    {
+        addVolume(0, superblock(KNOWN_PEER_NODE_ID, STALE_NODE_ID));
+        drbdsetupStatus(statusJson(device(0, "Negotiating")));
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+
+        assertReported(Set.of(), Set.of(STALE_NODE_ID));
+    }
+
+    @Test
+    public void nothingToForgetIsOnlyReportedIfTheControllerWaitsForIt() throws Exception
+    {
+        addVolume(0, superblock(KNOWN_PEER_NODE_ID));
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+        Mockito.verifyNoInteractions(ctrlPeer);
+
+        Mockito.when(rscDfnProps.getNamespace(InternalApiConsts.NAMESPC_INTERNAL_DRBD_NODE_IDS_TO_FORGET))
+            .thenReturn(Mockito.mock(Props.class));
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+        assertReported(Set.of(), Set.of());
+    }
+
+    @Test
+    public void forgetsPeerThatIsBeingDeleted() throws Exception
+    {
+        addPeer(STALE_NODE_ID, true);
+        addVolume(0, superblock(KNOWN_PEER_NODE_ID, STALE_NODE_ID));
+        events2DiskStates(DiskState.UP_TO_DATE);
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+
+        Mockito.verify(drbdAdm).forgetPeer(RSC_NAME, STALE_NODE_ID);
+        assertReported(Set.of(STALE_NODE_ID), Set.of());
+    }
+
+    /**
+     * Copies in a shared storage pool share one node-id.
+     */
+    @Test
+    public void keepsNodeIdOfDeletedPeerThatAnotherPeerStillUses() throws Exception
+    {
+        addPeer(STALE_NODE_ID, true);
+        addPeer(STALE_NODE_ID, false);
+        addVolume(0, superblock(KNOWN_PEER_NODE_ID, STALE_NODE_ID));
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+
+        Mockito.verifyNoInteractions(drbdAdm);
+        Mockito.verifyNoInteractions(ctrlPeer);
+    }
+
+    @Test
+    public void withoutControllerPeerNothingIsSent() throws Exception
+    {
+        Mockito.when(ctrlPeerCon.getControllerPeer()).thenReturn(null);
+        addVolume(0, superblock(KNOWN_PEER_NODE_ID, STALE_NODE_ID));
+        events2DiskStates(DiskState.UP_TO_DATE);
+
+        forgetUnknownPeers.forgetUnknownPeersIfNeeded(rscData);
+
+        Mockito.verify(drbdAdm).forgetPeer(RSC_NAME, STALE_NODE_ID);
+        assertNoErrorReports();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertReported(Set<Integer> forgottenRef, Set<Integer> occupiedRef)
+    {
+        ArgumentCaptor<Collection<Integer>> forgottenCaptor = ArgumentCaptor.forClass(Collection.class);
+        ArgumentCaptor<Collection<Integer>> occupiedCaptor = ArgumentCaptor.forClass(Collection.class);
+        Mockito.verify(resultBuilder)
+            .notifyForgetPeersResult(Mockito.eq(rsc), forgottenCaptor.capture(), occupiedCaptor.capture());
+        assertThat(forgottenCaptor.getValue()).containsExactlyInAnyOrderElementsOf(forgottenRef);
+        assertThat(occupiedCaptor.getValue()).containsExactlyInAnyOrderElementsOf(occupiedRef);
+        Mockito.verify(ctrlPeer)
+            .sendMessage(Mockito.any(), Mockito.eq(InternalApiConsts.API_NOTIFY_FORGET_PEERS_RESULT));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Resource mockRsc(boolean deletingRef)
+    {
+        Resource ret = Mockito.mock(Resource.class);
+        StateFlags<Resource.Flags> flags = Mockito.mock(StateFlags.class);
+        Mockito.when(ret.getStateFlags()).thenReturn(flags);
+        Mockito.when(flags.isUnset(Resource.Flags.DELETE)).thenReturn(!deletingRef);
+        return ret;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void addPeer(int nodeIdRef, boolean deletingRef) throws Exception
+    {
+        DrbdRscData<Resource> peerRscData = Mockito.mock(DrbdRscData.class);
+        Mockito.when(peerRscData.getNodeId()).thenReturn(new NodeId(nodeIdRef));
+        Resource peerRsc = mockRsc(deletingRef);
+        Mockito.when(peerRscData.getAbsResource()).thenReturn(peerRsc);
+        rscDataList.add(peerRscData);
+    }
+
     private void assertAffectedDrbdVersionSkipsForgetPeer(ExtToolsInfo.Version versionRef) throws Exception
     {
         drbdKmodVersion(versionRef);
@@ -499,6 +657,7 @@ public class DrbdForgetUnknownPeersTest
 
         Mockito.verifyNoInteractions(drbdAdm);
         Mockito.verify(rscData).setRunForgetPeers(false);
+        assertReported(Set.of(), Set.of(STALE_NODE_ID));
         assertThat(errorReporter.getWarnings()).hasSize(1);
         assertThat(errorReporter.getWarnings().get(0)).contains("forget-peer");
         assertNoErrorReports();

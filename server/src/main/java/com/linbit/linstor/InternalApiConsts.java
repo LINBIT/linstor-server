@@ -104,6 +104,8 @@ public class InternalApiConsts
     public static final String API_REQUEST_CBT_SESSION_CLOSE = "RequestCbtSessionClose";
     public static final String API_REQUEST_CBT_EXTENTS = "RequestCbtExtents";
 
+    public static final String API_NOTIFY_FORGET_PEERS_RESULT = "NotifyForgetPeersResult";
+
     /*
      * Event stream actions
      */
@@ -276,6 +278,9 @@ public class InternalApiConsts
     public static final String KEY_DRBD_QUORUM = "quorum";
     public static final String KEY_DRBD_NEEDS_INVALIDATE = "NeedsInvalidate";
     public static final String KEY_DRBD_BLOCK_SIZE = "block-size";
+    public static final String NAMESPC_NODE_IDS_TO_FORGET = "NodeIdsToForget";
+    public static final String NAMESPC_INTERNAL_DRBD_NODE_IDS_TO_FORGET = NAMESPC_INTERNAL + "/" + NAMESPC_DRBD +
+        "/" + NAMESPC_NODE_IDS_TO_FORGET;
 
     // drbd actions
     public static final String MIN_IO_SIZE_RESTART_DRBD = ApiConsts.NAMESPC_STLT + "/minIoSizeRestartDrbd";

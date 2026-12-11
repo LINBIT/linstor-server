@@ -48,11 +48,6 @@ import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
 import com.linbit.utils.StringUtils;
 
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.getSnapshotDfnDescriptionInline;
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.makeSnapshotContext;
-import static com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller.notConnectedError;
-import static com.linbit.utils.StringUtils.firstLetterCaps;
-
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
@@ -69,6 +64,11 @@ import java.util.Set;
 
 import reactor.core.publisher.Flux;
 import reactor.util.function.Tuple2;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.getSnapshotDfnDescriptionInline;
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler.makeSnapshotContext;
+import static com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller.notConnectedError;
+import static com.linbit.utils.StringUtils.firstLetterCaps;
 
 /**
  * Rolls a resource back to a snapshot state.
@@ -130,6 +130,7 @@ public class CtrlSnapshotRollbackApiCallHandler implements CtrlSatelliteConnecti
     private final ZfsChecks zfsChecks;
     private final CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
     private final SharedResourceManager sharedRscMgr;
+    private final CtrlRscDeleteApiHelper rscDeleteHelper;
 
     @Inject
     public CtrlSnapshotRollbackApiCallHandler(
@@ -153,7 +154,8 @@ public class CtrlSnapshotRollbackApiCallHandler implements CtrlSatelliteConnecti
         CtrlVlmDfnCrtApiHelper ctrlVlmDfnCrtApiHelperRef,
         ZfsChecks zfsChecksRef,
         CtrlRscCrtApiHelper ctrlRscCrtApiHelperRef,
-        SharedResourceManager sharedRscMgrRef
+        SharedResourceManager sharedRscMgrRef,
+        CtrlRscDeleteApiHelper rscDeleteHelperRef
     )
     {
         scopeRunner = scopeRunnerRef;
@@ -177,6 +179,7 @@ public class CtrlSnapshotRollbackApiCallHandler implements CtrlSatelliteConnecti
         zfsChecks = zfsChecksRef;
         ctrlRscCrtApiHelper = ctrlRscCrtApiHelperRef;
         sharedRscMgr = sharedRscMgrRef;
+        rscDeleteHelper = rscDeleteHelperRef;
     }
 
     @Override
@@ -630,7 +633,7 @@ public class CtrlSnapshotRollbackApiCallHandler implements CtrlSatelliteConnecti
                     StateFlags<Flags> rscFlags = stillExistingRsc.getStateFlags();
                     if (rscFlags.isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE))
                     {
-                        rscFlags.disableFlags(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE);
+                        rscDeleteHelper.unmarkDeletedWithVolumes(stillExistingRsc);
                         updateRscDfn = true;
                     }
                 }

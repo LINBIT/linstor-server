@@ -11,7 +11,6 @@ import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscAutoPlaceApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.AutoHelperContext;
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.AutoHelperResult;
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
@@ -43,14 +42,6 @@ import com.linbit.linstor.storage.kinds.ExtToolsInfo;
 import com.linbit.linstor.storage.kinds.ExtToolsInfo.Version;
 import com.linbit.linstor.utils.externaltools.ExtToolsManager;
 
-import static com.linbit.linstor.storage.kinds.DeviceLayerKind.DRBD;
-import static com.linbit.linstor.storage.kinds.DeviceLayerKind.LUKS;
-import static com.linbit.linstor.storage.kinds.DeviceLayerKind.STORAGE;
-import static com.linbit.linstor.storage.kinds.DeviceProviderKind.LVM;
-import static com.linbit.linstor.storage.kinds.DeviceProviderKind.LVM_THIN;
-import static com.linbit.linstor.storage.kinds.DeviceProviderKind.ZFS;
-import static com.linbit.linstor.storage.kinds.DeviceProviderKind.ZFS_THIN;
-
 import jakarta.inject.Inject;
 
 import java.util.ArrayList;
@@ -68,17 +59,22 @@ import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.slf4j.event.Level;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import static com.linbit.linstor.storage.kinds.DeviceLayerKind.DRBD;
+import static com.linbit.linstor.storage.kinds.DeviceLayerKind.LUKS;
+import static com.linbit.linstor.storage.kinds.DeviceLayerKind.STORAGE;
+import static com.linbit.linstor.storage.kinds.DeviceProviderKind.LVM;
+import static com.linbit.linstor.storage.kinds.DeviceProviderKind.LVM_THIN;
+import static com.linbit.linstor.storage.kinds.DeviceProviderKind.ZFS;
+import static com.linbit.linstor.storage.kinds.DeviceProviderKind.ZFS_THIN;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -121,8 +117,6 @@ public class RscAutoPlaceApiTest extends ApiTestBase
         }
     }
 
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
     private ResourceGroup dfltRscGrp;
 
     @Before

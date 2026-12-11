@@ -6,7 +6,6 @@ import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscMakeAvailableApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
@@ -101,10 +100,6 @@ public class RscMakeAvailableApiTest extends ApiTestBase
     private SnapshotDefinitionControllerFactory snapshotDefinitionFactory;
     @Inject
     private SnapshotControllerFactory snapshotFactory;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     // no mocked satellite reports a resource state, so the waits for a ready resource would only end at their
     // timeout; an empty stream lets them complete at once

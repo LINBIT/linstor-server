@@ -2,7 +2,6 @@ package com.linbit.linstor.api;
 
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.LinStor;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlAuthResponseApiCallHandler;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.objects.Node;
@@ -16,7 +15,6 @@ import jakarta.inject.Provider;
 import java.util.Collections;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
@@ -41,10 +39,6 @@ public class CtrlAuthResponseTest extends ApiTestBase
     @Inject
     private Provider<CtrlAuthResponseApiCallHandler> authResponseHandlerProvider;
 
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
-
     @Mock
     protected Peer currentSatellitePeer;
     @Mock
@@ -57,7 +51,6 @@ public class CtrlAuthResponseTest extends ApiTestBase
 
     public CtrlAuthResponseTest() throws Exception
     {
-        super();
         testNodeName = new NodeName("TestSatellite");
     }
 

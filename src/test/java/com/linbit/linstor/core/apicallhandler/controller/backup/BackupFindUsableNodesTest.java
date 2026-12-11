@@ -7,7 +7,6 @@ import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.api.ApiConsts.ConnectionStatus;
 import com.linbit.linstor.backupshipping.BackupShippingUtils;
 import com.linbit.linstor.core.ApiTestBase;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.controller.backup.nodefinder.BackupNodeFinder;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.RemoteName;
@@ -50,14 +49,12 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.stream.Collectors;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import junitparams.JUnitParamsRunner;
 import junitparams.Parameters;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.mockito.Mock;
 import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
 
@@ -94,9 +91,6 @@ public class BackupFindUsableNodesTest extends ApiTestBase
     private Node nodeC;
     private Node nodeD;
     private Node nodeE;
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     @Override
     @Before

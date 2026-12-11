@@ -10,7 +10,6 @@ import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscGrpApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apis.VolumeGroupApi;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceGroupName;
@@ -41,10 +40,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mock;
 import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -73,9 +70,6 @@ public class RscGrpApiTest extends ApiTestBase
     private static final long RC_PROP_DELETED = ApiConsts.MASK_RSC_DFN | ApiConsts.MASK_DEL | ApiConsts.DELETED;
 
     @Inject private Provider<CtrlRscGrpApiCallHandler> rscGrpApiCallHandlerProvider;
-
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     private ResourceGroupName testRscGrpName;
     private ResourceGroup testRscGrp;

@@ -27,7 +27,6 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.StorPool;
-import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.repository.NodeRepository;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.logging.ErrorReporter;
@@ -37,9 +36,6 @@ import com.linbit.linstor.numberpool.NumberPoolModule;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
 import com.linbit.locks.LockGuardFactory.LockType;
-
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlNodeApiCallHandler.getNodeDescriptionInline;
-import static com.linbit.utils.StringUtils.firstLetterCaps;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -59,6 +55,8 @@ import java.util.stream.Stream;
 
 import reactor.core.publisher.Flux;
 
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlNodeApiCallHandler.getNodeDescriptionInline;
+import static com.linbit.utils.StringUtils.firstLetterCaps;
 import static java.util.stream.Collectors.toList;
 
 @Singleton
@@ -79,6 +77,7 @@ public class CtrlNodeDeleteApiCallHandler implements CtrlSatelliteConnectionList
     private final SpecialSatelliteProcessManager specTargetProcMgr;
     private final DynamicNumberPool specStltPortPool;
     private final CtrlBackupCreateApiCallHandler ctrlBackupCrtApiCallHandler;
+    private final CtrlRscDeleteApiHelper rscDeleteHelper;
 
     @Inject
     public CtrlNodeDeleteApiCallHandler(
@@ -96,6 +95,7 @@ public class CtrlNodeDeleteApiCallHandler implements CtrlSatelliteConnectionList
         SpecialSatelliteProcessManager specTargetProcMgrRef,
         @Named(NumberPoolModule.SPECIAL_SATELLTE_PORT_POOL) DynamicNumberPool specStltPortPoolRef,
         CtrlBackupCreateApiCallHandler ctrlBackupCrtApiCallHandlerRef,
+        CtrlRscDeleteApiHelper rscDeleteHelperRef,
         ErrorReporter errorReporterRef
     )
     {
@@ -113,6 +113,7 @@ public class CtrlNodeDeleteApiCallHandler implements CtrlSatelliteConnectionList
         specTargetProcMgr = specTargetProcMgrRef;
         specStltPortPool = specStltPortPoolRef;
         ctrlBackupCrtApiCallHandler = ctrlBackupCrtApiCallHandlerRef;
+        rscDeleteHelper = rscDeleteHelperRef;
         errorReporter = errorReporterRef;
     }
 
@@ -240,10 +241,10 @@ public class CtrlNodeDeleteApiCallHandler implements CtrlSatelliteConnectionList
             String nodeDescription = firstLetterCaps(getNodeDescriptionInline(node));
 
             markDeleted(node);
-            for (Resource rsc : getRscStream(node).collect(toList()))
+            for (Resource rsc : getRscStream(node).toList())
             {
                 // this cannot be the last diskful rsc of any rscDfn, so no need to notify scheduled shipping
-                markDeleted(rsc);
+                rscDeleteHelper.markDeletedWithVolumes(rsc);
             }
             Peer nodePeer = getPeerPrivileged(node);
 
@@ -540,23 +541,6 @@ public class CtrlNodeDeleteApiCallHandler implements CtrlSatelliteConnectionList
         try
         {
             node.markDeleted();
-        }
-        catch (DatabaseException sqlExc)
-        {
-            throw new ApiDatabaseException(sqlExc);
-        }
-    }
-
-    private void markDeleted(Resource rsc)
-    {
-        try
-        {
-            rsc.markDeleted();
-            Iterator<Volume> vlmIter = rsc.iterateVolumes();
-            while (vlmIter.hasNext())
-            {
-                vlmIter.next().markDeleted();
-            }
         }
         catch (DatabaseException sqlExc)
         {

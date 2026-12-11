@@ -5,7 +5,6 @@ import com.linbit.linstor.api.pojo.VlmDfnWithCreationPayloadPojo;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apis.VolumeDefinitionWithCreationPayload;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.objects.Resource;
@@ -27,10 +26,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -46,9 +43,6 @@ public class RscDfnApiTest extends ApiTestBase
     private static final long RC_VLM_DFN_CREATED = ApiConsts.MASK_VLM_DFN | ApiConsts.CREATED;
 
     @Inject private Provider<CtrlRscDfnApiCallHandler> rscDfnApiCallHandlerProvider;
-
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     private ResourceName testRscName;
     private ResourceDefinition testRscDfn;

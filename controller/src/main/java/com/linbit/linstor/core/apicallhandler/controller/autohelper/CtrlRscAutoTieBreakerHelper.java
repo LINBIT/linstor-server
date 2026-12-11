@@ -13,6 +13,7 @@ import com.linbit.linstor.core.CoreModule;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDeleteApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscToggleDiskApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscToggleDiskApiCallHandler.ToggleOp;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlTransactionHelper;
@@ -30,7 +31,6 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.Flags;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.StorPool;
-import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.repository.SystemConfRepository;
 import com.linbit.linstor.dbdrivers.DatabaseException;
 import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
@@ -46,12 +46,6 @@ import com.linbit.linstor.storage.kinds.ExtToolsInfo;
 import com.linbit.linstor.utils.layer.DrbdLayerUtils;
 import com.linbit.linstor.utils.layer.LayerVlmUtils;
 import com.linbit.locks.LockGuard;
-
-import static com.linbit.linstor.api.ApiConsts.KEY_DRBD_AUTO_ADD_QUORUM_TIEBREAKER;
-import static com.linbit.linstor.api.ApiConsts.NAMESPC_DRBD_OPTIONS;
-import static com.linbit.linstor.api.ApiConsts.VAL_FALSE;
-import static com.linbit.linstor.api.ApiConsts.VAL_TRUE;
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler.getRscDfnDescriptionInline;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -72,6 +66,12 @@ import java.util.function.Predicate;
 
 import reactor.core.publisher.Flux;
 
+import static com.linbit.linstor.api.ApiConsts.KEY_DRBD_AUTO_ADD_QUORUM_TIEBREAKER;
+import static com.linbit.linstor.api.ApiConsts.NAMESPC_DRBD_OPTIONS;
+import static com.linbit.linstor.api.ApiConsts.VAL_FALSE;
+import static com.linbit.linstor.api.ApiConsts.VAL_TRUE;
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler.getRscDfnDescriptionInline;
+
 @Singleton
 class CtrlRscAutoTieBreakerHelper implements AutoHelper
 {
@@ -86,6 +86,7 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
     private final CtrlTransactionHelper ctrlTransactionHelper;
     private final CtrlRscToggleDiskApiCallHandler rscToggleDiskHelper;
     private final Autoplacer autoplacer;
+    private final CtrlRscDeleteApiHelper rscDeleteHelper;
 
     private final ErrorReporter errorReporter;
 
@@ -101,6 +102,7 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         CtrlTransactionHelper ctrlTransactionHelperRef,
         CtrlRscToggleDiskApiCallHandler rscToggleDiskHelperRef,
         Autoplacer autoplacerRef,
+        CtrlRscDeleteApiHelper rscDeleteHelperRef,
         ErrorReporter errorReporterRef
     )
     {
@@ -114,6 +116,7 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         ctrlTransactionHelper = ctrlTransactionHelperRef;
         rscToggleDiskHelper = rscToggleDiskHelperRef;
         autoplacer = autoplacerRef;
+        rscDeleteHelper = rscDeleteHelperRef;
         errorReporter = errorReporterRef;
     }
 
@@ -283,7 +286,7 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
                     if (tiePeer.isFullSyncApplied() && tiePeer.isOnline())
                     {
                         // this cannot be the last diskful rsc of any rscDfn, so no need to notify scheduled shipping
-                        tieBreaker.markDeleted();
+                        rscDeleteHelper.markDeletedWithVolumes(tieBreaker);
                         ctx.responses.addEntries(
                             ApiCallRcImpl.singleApiCallRc(
                                 ApiConsts.INFO_TIE_BREAKER_DELETING,
@@ -346,15 +349,8 @@ class CtrlRscAutoTieBreakerHelper implements AutoHelper
         StateFlags<Flags> flags = rsc.getStateFlags();
         try
         {
-            flags.disableFlags(Resource.Flags.DRBD_DELETE, Resource.Flags.DELETE);
+            rscDeleteHelper.unmarkDeletedWithVolumes(rsc);
             DrbdLayerUtils.setClientFlag(rsc, false);
-
-            Iterator<Volume> vlmsIt = rsc.iterateVolumes();
-            while (vlmsIt.hasNext())
-            {
-                Volume vlm = vlmsIt.next();
-                vlm.getFlags().disableFlags(Volume.Flags.DRBD_DELETE, Volume.Flags.DELETE);
-            }
 
             // just to be sure
             ResourceDataUtils.recalculateVolatileRscData(layerDataHelper, rsc);

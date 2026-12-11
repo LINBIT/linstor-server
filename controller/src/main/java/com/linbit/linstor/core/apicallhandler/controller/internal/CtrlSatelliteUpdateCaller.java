@@ -214,6 +214,27 @@ public class CtrlSatelliteUpdateCaller
         return Flux.fromIterable(responses);
     }
 
+    /**
+     * Notifies only the satellites of the given resources that their resource has changed. Unlike
+     * {@link #updateSatellites(ResourceDefinition, Publisher)}, the resources are read when this method is called, not
+     * when the returned flux is subscribed.
+     */
+    public Flux<Tuple2<NodeName, Flux<ApiCallRc>>> updateSatellitesOfResources(
+        Collection<Resource> rscsRef,
+        NotConnectedHandler notConnectedHandler
+    )
+    {
+        List<Tuple2<NodeName, Flux<ApiCallRc>>> responses = new ArrayList<>();
+        for (Resource rsc : rscsRef)
+        {
+            if (!rsc.getNode().isEvicted())
+            {
+                responses.add(Tuples.of(rsc.getNode().getName(), updateResource(rsc, notConnectedHandler, null)));
+            }
+        }
+        return Flux.fromIterable(responses);
+    }
+
     public Flux<Tuple2<NodeName, Flux<ApiCallRc>>> updateSatellite(final StorPool storPool)
     {
         // figure out which nodes to update

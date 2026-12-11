@@ -4,7 +4,6 @@ import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.NetInterfaceName;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
@@ -60,10 +59,6 @@ public class RscConnectionApiTest extends ApiTestBase
     private Provider<CtrlApiCallHandler> ctrlApiCallHandlerProvider;
     @Inject
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     // dependencies of the CtrlApiCallHandler facade that no test module provides
     @Bind

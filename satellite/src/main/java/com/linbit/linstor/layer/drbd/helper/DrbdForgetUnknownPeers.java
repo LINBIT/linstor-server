@@ -4,7 +4,10 @@ import com.linbit.ChildProcessTimeoutException;
 import com.linbit.extproc.ExtCmd.OutputData;
 import com.linbit.extproc.ExtCmdFactory;
 import com.linbit.extproc.ExtCmdFailedException;
+import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.annotation.Nullable;
+import com.linbit.linstor.api.interfaces.serializer.CtrlStltSerializer;
+import com.linbit.linstor.core.ControllerPeerConnector;
 import com.linbit.linstor.core.StltConfigAccessor;
 import com.linbit.linstor.core.apicallhandler.StltExtToolsChecker;
 import com.linbit.linstor.core.identifier.VolumeNumber;
@@ -18,6 +21,7 @@ import com.linbit.linstor.layer.drbd.utils.DrbdAdm;
 import com.linbit.linstor.layer.drbd.utils.MdSuperblockBuffer;
 import com.linbit.linstor.layer.drbd.utils.MdSuperblockBuffer.PeerSlot;
 import com.linbit.linstor.logging.ErrorReporter;
+import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.storage.StorageException;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdRscData;
 import com.linbit.linstor.storage.data.adapter.drbd.DrbdVlmData;
@@ -34,6 +38,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,6 +59,8 @@ public class DrbdForgetUnknownPeers
     private final DrbdAdm drbdUtils;
     private final StltExtToolsChecker extToolsChecker;
     private final StltConfigAccessor stltCfgAccessor;
+    private final ControllerPeerConnector ctrlPeerConnector;
+    private final CtrlStltSerializer ctrlStltSerializers;
 
     @Inject
     public DrbdForgetUnknownPeers(
@@ -62,7 +69,9 @@ public class DrbdForgetUnknownPeers
         DrbdStateStore drbdStateRef,
         DrbdAdm drbdUtilsRef,
         ExtCmdFactory extCmdFactoryRef,
-        StltConfigAccessor stltCfgAccessorRef
+        StltConfigAccessor stltCfgAccessorRef,
+        ControllerPeerConnector ctrlPeerConnectorRef,
+        CtrlStltSerializer ctrlStltSerializersRef
     )
     {
         errorReporter = errorReporterRef;
@@ -71,6 +80,8 @@ public class DrbdForgetUnknownPeers
         drbdUtils = drbdUtilsRef;
         extCmdFactory = extCmdFactoryRef;
         stltCfgAccessor = stltCfgAccessorRef;
+        ctrlPeerConnector = ctrlPeerConnectorRef;
+        ctrlStltSerializers = ctrlStltSerializersRef;
     }
 
     public void forgetUnknownPeersIfNeeded(DrbdRscData<Resource> drbdRscDataRef)
@@ -80,6 +91,7 @@ public class DrbdForgetUnknownPeers
             try
             {
                 Set<Integer> nodeIdsToForget = getNodeIdsToForget(drbdRscDataRef);
+                Set<Integer> forgottenNodeIds = new TreeSet<>();
 
                 if (nodeIdsToForget.isEmpty() || !hasGoodDrbdVersion(drbdRscDataRef, nodeIdsToForget))
                 {
@@ -89,9 +101,13 @@ public class DrbdForgetUnknownPeers
                 }
                 else
                 {
-                    forgetPeerImpl(drbdRscDataRef, nodeIdsToForget);
+                    forgottenNodeIds.addAll(forgetPeerImpl(drbdRscDataRef, nodeIdsToForget));
                     // setRunForgetPeers(false) is handled within forgetPeerImpl
                 }
+                Set<Integer> stillOccupiedNodeIds = new TreeSet<>(nodeIdsToForget);
+                stillOccupiedNodeIds.removeAll(forgottenNodeIds);
+
+                notifyController(drbdRscDataRef, forgottenNodeIds, stillOccupiedNodeIds);
             }
             catch (SuperblockReadException exc)
             {
@@ -112,9 +128,42 @@ public class DrbdForgetUnknownPeers
         }
     }
 
-
-    private void forgetPeerImpl(DrbdRscData<Resource> drbdRscDataRef, Set<Integer> nodeIdsToForgetRef)
+    /**
+     * Tells the controller which node-ids were forgotten in this run and which are still occupied. Every other
+     * node-id is free in the local superblocks. The controller only waits for this message while the
+     * resource-definition has node-ids to forget, so an empty result is not sent otherwise.
+     */
+    private void notifyController(
+        DrbdRscData<Resource> drbdRscDataRef,
+        Set<Integer> forgottenNodeIdsRef,
+        Set<Integer> stillOccupiedNodeIdsRef
+    )
     {
+        Resource rsc = drbdRscDataRef.getAbsResource();
+        boolean ctrlWaitsForResult = rsc.getResourceDefinition()
+            .getProps()
+            .getNamespace(InternalApiConsts.NAMESPC_INTERNAL_DRBD_NODE_IDS_TO_FORGET) != null;
+        @Nullable Peer ctrlPeer = ctrlPeerConnector.getControllerPeer();
+        if (!drbdRscDataRef.isDiskless() && ctrlPeer != null &&
+            (ctrlWaitsForResult || !forgottenNodeIdsRef.isEmpty() || !stillOccupiedNodeIdsRef.isEmpty()))
+        {
+            ctrlPeer.sendMessage(
+                ctrlStltSerializers.onewayBuilder(InternalApiConsts.API_NOTIFY_FORGET_PEERS_RESULT)
+                    .notifyForgetPeersResult(rsc, forgottenNodeIdsRef, stillOccupiedNodeIdsRef)
+                    .build(),
+                InternalApiConsts.API_NOTIFY_FORGET_PEERS_RESULT
+            );
+        }
+    }
+
+    /**
+     * Runs 'forget-peer' for the given node-ids if all volumes are attached.
+     *
+     * @return the node-ids for which 'forget-peer' succeeded
+     */
+    private Set<Integer> forgetPeerImpl(DrbdRscData<Resource> drbdRscDataRef, Set<Integer> nodeIdsToForgetRef)
+    {
+        Set<Integer> ret = new HashSet<>();
         if (!allVlmsAttached(drbdRscDataRef))
         {
             if (drbdRscDataRef.wasFailedForgetPeerAlreadyReported())
@@ -151,6 +200,7 @@ public class DrbdForgetUnknownPeers
                 try
                 {
                     drbdUtils.forgetPeer(drbdRscDataRef.getSuffixedResourceName(), nodeIdToForget);
+                    ret.add(nodeIdToForget);
                 }
                 catch (ExtCmdFailedException exc)
                 {
@@ -170,6 +220,7 @@ public class DrbdForgetUnknownPeers
             }
             drbdRscDataRef.setRunForgetPeers(false);
         }
+        return ret;
     }
 
     /**
@@ -221,12 +272,19 @@ public class DrbdForgetUnknownPeers
         ret.addAll(getOccupiedNodeIds(drbdRscDataRef));
 
         // remove all node-ids that are known by LINSTOR. that includes the local node-id as well as all diskful and
-        // diskless peers but also peers that are currently being deleted. a normal delete operation does run
-        // "del-peer" and "forget-peer" on its own. and even if it doesn't, in the next full-sync we will catch that
-        // mistake.
+        // diskless peers. a peer with the DELETE flag is not known in this sense: it is no longer part of the .res
+        // file, so the adjust that ran before us removed its connection and its slot is forgotten here. such a
+        // peer stays known only if another peer uses the same node-id (shared storage pool). a peer that only has
+        // DRBD_DELETE set is still in the .res file and therefore still connected.
         for (DrbdRscData<Resource> drbdRscData : drbdRscDataRef.getRscDfnLayerObject().getDrbdRscDataList())
         {
-            ret.remove(drbdRscData.getNodeId().value);
+            if (drbdRscData.equals(drbdRscDataRef) ||
+                drbdRscData.getAbsResource()
+                    .getStateFlags()
+                    .isUnset(Resource.Flags.DELETE))
+            {
+                ret.remove(drbdRscData.getNodeId().value);
+            }
         }
         return ret;
     }

@@ -812,8 +812,8 @@ public class DrbdLayer implements DeviceLayer
                          * simply ran out of unused peer-slots (as those are already bound to old node-ids)
                          *
                          * Note that we only run del-peer here. The 'forget-peer' is left to
-                         * DrbdForgetUnknownPeers, which runs after the adjust and does not count a peer that is
-                         * being deleted as known.
+                         * DrbdForgetUnknownPeers, which runs after the adjust and does not count a peer with the
+                         * DELETE flag as known.
                          */
                         try
                         {

@@ -106,9 +106,6 @@ public abstract class AbsResource<RSC extends AbsResource<RSC>>
 
     public abstract ResourceDefinition getResourceDefinition();
 
-    public abstract void markDeleted()
-        throws DatabaseException;
-
     @Override
     public abstract void delete()
         throws DatabaseException;

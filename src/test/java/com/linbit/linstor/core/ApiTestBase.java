@@ -43,8 +43,6 @@ import org.junit.Before;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
-import reactor.core.scheduler.Scheduler;
-import reactor.test.scheduler.VirtualTimeScheduler;
 import reactor.util.context.Context;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,9 +54,6 @@ public abstract class ApiTestBase extends GenericDbBase
 
     @Bind @Mock
     protected NetComContainer netComContainer;
-
-    @Bind
-    protected Scheduler scheduler = VirtualTimeScheduler.create();
 
     @Inject @Named(LinStor.CONTROLLER_PROPS)
     protected Props ctrlConf;

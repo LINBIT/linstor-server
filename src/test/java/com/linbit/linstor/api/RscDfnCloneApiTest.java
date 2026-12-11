@@ -10,7 +10,6 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandle
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnDeleteApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotDeleteApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlTransactionHelper;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.controller.internal.RscDfnInternalCallHandler;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.identifier.NetInterfaceName;
@@ -55,7 +54,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
@@ -105,10 +103,6 @@ public class RscDfnCloneApiTest extends ApiTestBase
     private LockGuardFactory lockGuardFactory;
     @Inject
     private CtrlTransactionHelper ctrlTransactionHelper;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     @Mock
     protected Peer mockSatelliteA;

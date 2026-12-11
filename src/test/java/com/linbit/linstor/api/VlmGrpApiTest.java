@@ -4,7 +4,6 @@ import com.linbit.linstor.api.pojo.VlmGrpPojo;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlVlmGrpApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apis.VolumeGroupApi;
 import com.linbit.linstor.core.identifier.ResourceGroupName;
@@ -28,10 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -63,10 +60,6 @@ public class VlmGrpApiTest extends ApiTestBase
     private Provider<CtrlVlmGrpApiCallHandler> vlmGrpApiCallHandlerProvider;
     @Inject
     private VolumeGroupControllerFactory volumeGroupFactory;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     private final ResourceGroupName testRscGrpName;
     private final ResourceGroupName emptyRscGrpName;

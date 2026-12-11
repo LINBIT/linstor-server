@@ -106,7 +106,7 @@ public class CtrlRscMakeAvailableApiCallHandler
     private final RemoteMap remoteMap;
     private final CtrlRscLiveMigrateHelper liveMigrateHelper;
     private final CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
-
+    private final CtrlRscDeleteApiHelper rscDeleteHelper;
     @Inject
     public CtrlRscMakeAvailableApiCallHandler(
         ErrorReporter errorReporterRef,
@@ -126,7 +126,8 @@ public class CtrlRscMakeAvailableApiCallHandler
         CtrlRscDeleteApiCallHandler ctrlRscDeleteApiCallHandlerRef,
         RemoteMap remoteMapRef,
         CtrlRscLiveMigrateHelper liveMigrateHelperRef,
-        CtrlRscCrtApiHelper ctrlRscCrtApiHelperRef
+        CtrlRscCrtApiHelper ctrlRscCrtApiHelperRef,
+        CtrlRscDeleteApiHelper rscDeleteHelperRef
     )
     {
         errorReporter = errorReporterRef;
@@ -147,6 +148,7 @@ public class CtrlRscMakeAvailableApiCallHandler
         remoteMap = remoteMapRef;
         liveMigrateHelper = liveMigrateHelperRef;
         ctrlRscCrtApiHelper = ctrlRscCrtApiHelperRef;
+        rscDeleteHelper = rscDeleteHelperRef;
     }
 
     /**
@@ -316,11 +318,7 @@ public class CtrlRscMakeAvailableApiCallHandler
             boolean updateSatellite = false;
             if (isAnyFlagSet(rsc, Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE))
             {
-                unsetFlag(rsc, Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE);
-                for (Volume vlm : rsc.streamVolumes().collect(Collectors.toList()))
-                {
-                    unsetFlag(vlm, Volume.Flags.DELETE, Volume.Flags.DRBD_DELETE);
-                }
+                rscDeleteHelper.unmarkDeletedWithVolumes(rsc);
                 updateSatellite = true;
             }
 
@@ -1900,18 +1898,6 @@ public class CtrlRscMakeAvailableApiCallHandler
             throw new ApiDatabaseException(exc);
         }
 
-    }
-
-    private void unsetFlag(Volume vlm, Volume.Flags... flags)
-    {
-        try
-        {
-            vlm.getFlags().disableFlags(flags);
-        }
-        catch (DatabaseException exc)
-        {
-            throw new ApiDatabaseException(exc);
-        }
     }
 
     private ResponseContext makeContext(String nodeName, String rscName)

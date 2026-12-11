@@ -93,6 +93,7 @@ import com.linbit.linstor.proto.javainternal.s2c.MsgIntChangedDataOuterClass.Cha
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntChangedDataOuterClass.MsgIntChangedData;
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntCloneUpdateOuterClass.MsgIntCloneUpdate;
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntDrbdSetVlmUpToDateOuterClass;
+import com.linbit.linstor.proto.javainternal.s2c.MsgIntForgetPeersResultOuterClass.MsgIntForgetPeersResult;
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntRequestSharedStorPoolLocksOuterClass.MsgIntRequestSharedStorPoolLocks;
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntUpdateFreeSpaceOuterClass.MsgIntUpdateFreeSpace;
 import com.linbit.linstor.proto.javainternal.s2c.MsgIntUpdateLocalNodeChangeOuterClass;
@@ -1074,6 +1075,29 @@ public class ProtoCtrlStltSerializerBuilder extends ProtoCommonSerializerBuilder
                 .addAllResponses(ProtoCommonSerializerBuilder.serializeApiCallRc(apiCallRc));
 
             builder.putAllSnapStorageLayerObjects(createSnapLayerMap(resource))
+                .build()
+                .writeDelimitedTo(baos);
+        }
+        catch (IOException exc)
+        {
+            handleIOException(exc);
+        }
+        return this;
+    }
+
+    @Override
+    public CtrlStltSerializer.CtrlStltSerializerBuilder notifyForgetPeersResult(
+        Resource rscRef,
+        Collection<Integer> forgottenNodeIdsRef,
+        Collection<Integer> occupiedNodeIdsRef
+    )
+    {
+        try
+        {
+            MsgIntForgetPeersResult.newBuilder()
+                .setResourceName(rscRef.getResourceDefinition().getName().displayValue)
+                .addAllForgottenNodeIds(forgottenNodeIdsRef)
+                .addAllOccupiedNodeIds(occupiedNodeIdsRef)
                 .build()
                 .writeDelimitedTo(baos);
         }

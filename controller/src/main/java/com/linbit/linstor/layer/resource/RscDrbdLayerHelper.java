@@ -8,7 +8,6 @@ import com.linbit.ValueOutOfRangeException;
 import com.linbit.crypto.SecretGenerator;
 import com.linbit.linstor.InternalApiConsts;
 import com.linbit.linstor.LinStorException;
-import com.linbit.linstor.NodeIdAlloc;
 import com.linbit.linstor.PriorityProps;
 import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.ApiCallRc;
@@ -18,6 +17,7 @@ import com.linbit.linstor.core.CoreModule.RemoteMap;
 import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.CtrlRscLayerDataMerger;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlNodeApiCallHandler;
+import com.linbit.linstor.core.apicallhandler.controller.helpers.CtrlDrbdNodeIdHelper;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.SharedStorPoolName;
@@ -103,6 +103,7 @@ public class RscDrbdLayerHelper extends
     private final Provider<RscNvmeLayerHelper> nvmeHelperProvider;
     private final RemoteMap remoteMap;
     private final CtrlRscLayerDataMerger ctrlRscLayerDataMerger;
+    private final CtrlDrbdNodeIdHelper ctrlNodeIdHelper;
 
     @Inject
     RscDrbdLayerHelper(
@@ -115,7 +116,8 @@ public class RscDrbdLayerHelper extends
         Provider<RscNvmeLayerHelper> nvmeHelperProviderRef,
         ModularCryptoProvider cryptoProviderRef,
         RemoteMap remoteMapRef,
-        CtrlRscLayerDataMerger ctrlRscLayerDataMergerRef
+        CtrlRscLayerDataMerger ctrlRscLayerDataMergerRef,
+        CtrlDrbdNodeIdHelper ctrlNodeIdHelperRef
     )
     {
         super(
@@ -135,6 +137,7 @@ public class RscDrbdLayerHelper extends
         cryptoProvider = cryptoProviderRef;
         remoteMap = remoteMapRef;
         ctrlRscLayerDataMerger = ctrlRscLayerDataMergerRef;
+        ctrlNodeIdHelper = ctrlNodeIdHelperRef;
     }
 
     @Override
@@ -438,7 +441,11 @@ public class RscDrbdLayerHelper extends
         }
         if (nodeId == null)
         {
-            nodeId = getNodeId(payloadRef.drbdRsc.nodeId, drbdRscDfnData);
+            nodeId = ctrlNodeIdHelper.getNodeId(
+                payloadRef.drbdRsc.nodeId,
+                rscRef.getResourceDefinition(),
+                drbdRscDfnData
+            );
         }
         return nodeId;
     }
@@ -1062,27 +1069,6 @@ public class RscDrbdLayerHelper extends
                 drbdSnapVlmData.getRscLayerObject().getResourceNameSuffix()
             )
         );
-    }
-
-    private NodeId getNodeId(@Nullable Integer nodeIdIntRef, DrbdRscDfnData<Resource> drbdRscDfnData)
-        throws ExhaustedPoolException, ValueOutOfRangeException
-    {
-        NodeId nodeId;
-        if (nodeIdIntRef == null)
-        {
-            // copies of the same data in a shared storage pool share one node id, but the allocator needs unique ids
-            int[] occupiedIds = drbdRscDfnData.getDrbdRscDataList().stream()
-                .mapToInt(drbdRscData -> drbdRscData.getNodeId().value)
-                .sorted()
-                .distinct()
-                .toArray();
-            nodeId = NodeIdAlloc.getFreeNodeId(occupiedIds);
-        }
-        else
-        {
-            nodeId = new NodeId(nodeIdIntRef);
-        }
-        return nodeId;
     }
 
     private short getPeerSlotsForNewResource(

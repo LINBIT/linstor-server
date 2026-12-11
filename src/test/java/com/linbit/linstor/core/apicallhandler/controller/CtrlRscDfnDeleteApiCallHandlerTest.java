@@ -19,7 +19,6 @@ import jakarta.inject.Inject;
 
 import java.util.Collections;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -48,9 +47,6 @@ public class CtrlRscDfnDeleteApiCallHandlerTest extends ApiTestBase
 
     @Mock
     protected Peer mockSatellite;
-
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     private final NodeName satelliteName;
     private Node satelliteNode;

@@ -179,7 +179,7 @@ public class CtrlNodeLostApiCallHandler
                     nodesToContact.put(peerRsc.getNode().getName(), peerRsc.getNode());
                 }
             }
-            ctrlRscDeleteApiHelper.cleanupAndDelete(rsc);
+            ctrlRscDeleteApiHelper.cleanupAndDeleteUnmarked(rsc);
         }
         // make sure that the just "lost" node is not contacted
         nodesToContact.remove(nodeName);

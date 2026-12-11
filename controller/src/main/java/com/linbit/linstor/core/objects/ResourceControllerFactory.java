@@ -7,7 +7,7 @@ import com.linbit.linstor.api.ApiCallRc;
 import com.linbit.linstor.api.ApiCallRcImpl;
 import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDeleteApiHelper;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.objects.Resource.Flags;
 import com.linbit.linstor.dbdrivers.DatabaseException;
@@ -26,13 +26,12 @@ import com.linbit.linstor.utils.layer.LayerRscUtils;
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
-import java.util.ArrayList;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 public class ResourceControllerFactory
 {
@@ -41,6 +40,7 @@ public class ResourceControllerFactory
     private final TransactionObjectFactory transObjFactory;
     private final Provider<TransactionMgr> transMgrProvider;
     private final CtrlRscLayerDataFactory layerStackHelper;
+    private final CtrlRscDeleteApiHelper rscDeleteHelper;
 
     @Inject
     public ResourceControllerFactory(
@@ -48,7 +48,8 @@ public class ResourceControllerFactory
         PropsContainerFactory propsContainerFactoryRef,
         TransactionObjectFactory transObjFactoryRef,
         Provider<TransactionMgr> transMgrProviderRef,
-        CtrlRscLayerDataFactory layerStackHelperRef
+        CtrlRscLayerDataFactory layerStackHelperRef,
+        CtrlRscDeleteApiHelper rscDeleteHelperRef
     )
     {
         dbDriver = dbDriverRef;
@@ -56,6 +57,7 @@ public class ResourceControllerFactory
         transObjFactory = transObjFactoryRef;
         transMgrProvider = transMgrProviderRef;
         layerStackHelper = layerStackHelperRef;
+        rscDeleteHelper = rscDeleteHelperRef;
     }
 
     public Resource create(
@@ -176,13 +178,7 @@ public class ResourceControllerFactory
                         ", existing layerstack: " + layerStack
                     );
                 }
-                rscFlags.disableFlags(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE);
-                for (Volume vlm : rsc.streamVolumes().collect(Collectors.toList()))
-                {
-                    vlm.getFlags().disableFlags(Volume.Flags.DELETE, Volume.Flags.DRBD_DELETE);
-                }
-
-                ResourceDataUtils.recalculateVolatileRscData(layerStackHelper, rsc);
+                rscDeleteHelper.unmarkDeletedWithVolumes(rsc);
             }
             else
             {

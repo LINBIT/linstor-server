@@ -8,8 +8,6 @@ import com.linbit.linstor.core.SharedResourceManager;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller.NotConnectedHandler;
-import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
-import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
@@ -22,19 +20,12 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.Resource.Flags;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
-import com.linbit.linstor.core.objects.Volume;
-import com.linbit.linstor.dbdrivers.DatabaseException;
-import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.stateflags.StateFlags;
 import com.linbit.linstor.tasks.AutoSnapshotTask;
 import com.linbit.linstor.tasks.ScheduleBackupService;
 import com.linbit.locks.LockGuardFactory;
 import com.linbit.locks.LockGuardFactory.LockObj;
-
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler.getRscDfnDescription;
-import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler.getRscDfnDescriptionInline;
-import static com.linbit.utils.StringUtils.firstLetterCaps;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -49,6 +40,10 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 
 import reactor.core.publisher.Flux;
+
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler.getRscDfnDescription;
+import static com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHandler.getRscDfnDescriptionInline;
+import static com.linbit.utils.StringUtils.firstLetterCaps;
 
 /**
  * API call handler to truncate all {@link Resource}s of a given {@link ResourceDefinition}.
@@ -77,7 +72,6 @@ public class CtrlRscDfnTruncateApiCallHandler
     private final CtrlRscActivateApiCallHandler ctrlRscActivateApiCallHandler;
     private final CtrlRscDeleteApiHelper ctrlRscDeleteApiHelper;
     private final CtrlTransactionHelper ctrlTransactionHelper;
-    private final CtrlRscLayerDataFactory ctrlRscLayerDataFactory;
     private final CtrlResyncAfterHelper ctrlResyncAfterHelper;
     private final ErrorReporter errorReporter;
     private final ResponseConverter responseConverter;
@@ -94,7 +88,6 @@ public class CtrlRscDfnTruncateApiCallHandler
         CtrlRscActivateApiCallHandler ctrlRscActivateApiCallHandlerRef,
         CtrlRscDeleteApiHelper ctrlRscDeleteApiHelperRef,
         CtrlTransactionHelper ctrlTransactionHelperRef,
-        CtrlRscLayerDataFactory ctrlRscLayerDataFactoryRef,
         CtrlResyncAfterHelper ctrlResyncAfterHelperRef,
         ErrorReporter errorReporterRef,
         ResponseConverter responseConverterRef
@@ -110,7 +103,6 @@ public class CtrlRscDfnTruncateApiCallHandler
         ctrlRscActivateApiCallHandler = ctrlRscActivateApiCallHandlerRef;
         ctrlRscDeleteApiHelper = ctrlRscDeleteApiHelperRef;
         ctrlTransactionHelper = ctrlTransactionHelperRef;
-        ctrlRscLayerDataFactory = ctrlRscLayerDataFactoryRef;
         ctrlResyncAfterHelper = ctrlResyncAfterHelperRef;
         errorReporter = errorReporterRef;
         responseConverter = responseConverterRef;
@@ -395,30 +387,9 @@ public class CtrlRscDfnTruncateApiCallHandler
         return flux;
     }
 
-    private void markForDeletion(Resource rscRef)
-    {
-        // TODO: shouldn't we first set DRBD_DELETE here? like
-        // CtrlRscDeleteApiCallHandler.prepareREsourceDeleteInTransaction does?
-        try
-        {
-            rscRef.markDeleted();
-            Iterator<Volume> volumesIterator = rscRef.iterateVolumes();
-            while (volumesIterator.hasNext())
-            {
-                Volume vlm = volumesIterator.next();
-                vlm.markDeleted();
-            }
-            ResourceDataUtils.recalculateVolatileRscData(ctrlRscLayerDataFactory, rscRef);
-        }
-        catch (DatabaseException exc)
-        {
-            throw new ApiDatabaseException(exc);
-        }
-    }
-
     private Flux<ApiCallRc> markDisklessForDeletion(Resource rscRef)
     {
-        markForDeletion(rscRef);
+        ctrlRscDeleteApiHelper.markDeletedWithVolumes(rscRef);
         return Flux.empty();
     }
 
@@ -508,7 +479,7 @@ public class CtrlRscDfnTruncateApiCallHandler
                 );
             }
         }
-        markForDeletion(rscRef);
+        ctrlRscDeleteApiHelper.markDeletedWithVolumes(rscRef);
         return flux;
     }
 

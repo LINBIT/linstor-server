@@ -1,13 +1,12 @@
 package com.linbit.linstor.api;
 
+import com.linbit.linstor.api.rest.v1.serializer.JsonGenTypes;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlExecNodeApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlNodeApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlNodeCrtApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
-import com.linbit.linstor.api.rest.v1.serializer.JsonGenTypes;
 import com.linbit.linstor.core.apis.NetInterfaceApi;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.StorPoolName;
@@ -30,7 +29,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 import com.google.protobuf.ByteString;
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
@@ -46,9 +44,6 @@ public class NodeApiTest extends ApiTestBase
     @Inject private Provider<CtrlNodeApiCallHandler> nodeApiCallHandlerProvider;
     @Inject private Provider<CtrlNodeCrtApiCallHandler> nodeCrtApiCallHandlerProvider;
 
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
-
     private NodeName testNodeName;
     private Node.Type testNodeType;
     private Node testNode;
@@ -61,7 +56,6 @@ public class NodeApiTest extends ApiTestBase
 
     public NodeApiTest() throws Exception
     {
-        super();
         testNodeName = new NodeName("TestController");
         testNodeType = Node.Type.CONTROLLER;
     }

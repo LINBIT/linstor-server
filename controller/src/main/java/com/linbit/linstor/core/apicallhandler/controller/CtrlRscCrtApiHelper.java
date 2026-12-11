@@ -22,7 +22,6 @@ import com.linbit.linstor.core.apicallhandler.controller.helpers.AllocationGranu
 import com.linbit.linstor.core.apicallhandler.controller.helpers.ResourceCreateCheck;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
 import com.linbit.linstor.core.apicallhandler.controller.propscheck.PropsCheckTarget;
-import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
@@ -142,6 +141,7 @@ public class CtrlRscCrtApiHelper
     private final AllocationGranularityHelper allocationGranularityHelper;
     private final CtrlRscStateHelper rscStateHelper;
     private final CtrlMinIoSizeHelper minIoSizeHelper;
+    private final CtrlRscDeleteApiHelper rscDeleteHelper;
 
     @Inject
     CtrlRscCrtApiHelper(
@@ -169,7 +169,8 @@ public class CtrlRscCrtApiHelper
         CtrlRscDfnApiCallHelper ctrlRscDfnApiCallHelperRef,
         AllocationGranularityHelper allocationGranularityHelperRef,
         CtrlRscStateHelper rscStateHelperRef,
-        CtrlMinIoSizeHelper minIoSizeHelperRef
+        CtrlMinIoSizeHelper minIoSizeHelperRef,
+        CtrlRscDeleteApiHelper rscDeleteHelperRef
     )
     {
         errorReporter = errorReporterRef;
@@ -197,6 +198,7 @@ public class CtrlRscCrtApiHelper
         allocationGranularityHelper = allocationGranularityHelperRef;
         rscStateHelper = rscStateHelperRef;
         minIoSizeHelper = minIoSizeHelperRef;
+        rscDeleteHelper = rscDeleteHelperRef;
     }
 
     /**
@@ -591,13 +593,7 @@ public class CtrlRscCrtApiHelper
 
         if (isFlagSet(rsc, Resource.Flags.DELETE) || isFlagSet(rsc, Resource.Flags.DRBD_DELETE))
         {
-            disableFlags(rsc, Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE);
-            rsc.streamVolumes()
-                .forEach(
-                    vlm -> disableFlags(vlm, Volume.Flags.DELETE, Volume.Flags.DRBD_DELETE)
-                );
-
-            ResourceDataUtils.recalculateVolatileRscData(layerDataHelper, rsc);
+            rscDeleteHelper.unmarkDeletedWithVolumes(rsc);
         }
 
         if (!allowDualActiveSharedRef && !isFlagSet(rsc, Resource.Flags.INACTIVE) &&
@@ -1944,30 +1940,6 @@ public class CtrlRscCrtApiHelper
         boolean ret;
         ret = rsc.getStateFlags().isSet(flags);
         return ret;
-    }
-
-    private void disableFlags(Resource rsc, Resource.Flags... flags)
-    {
-        try
-        {
-            rsc.getStateFlags().disableFlags(flags);
-        }
-        catch (DatabaseException exc)
-        {
-            throw new ApiDatabaseException(exc);
-        }
-    }
-
-    private void disableFlags(Volume vlm, Volume.Flags... flags)
-    {
-        try
-        {
-            vlm.getFlags().disableFlags(flags);
-        }
-        catch (DatabaseException exc)
-        {
-            throw new ApiDatabaseException(exc);
-        }
     }
 
     private ApiCallRcImpl.ApiCallRcEntry makeFlaggedNvmeInitiatorWarning(StorPool storPool)

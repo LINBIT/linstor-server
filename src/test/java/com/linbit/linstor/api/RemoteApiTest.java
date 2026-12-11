@@ -4,7 +4,6 @@ import com.linbit.linstor.api.pojo.LinstorRemotePojo;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlConfApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRemoteApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.RemoteName;
@@ -49,10 +48,6 @@ public class RemoteApiTest extends ApiTestBase
 
     @Inject
     private Provider<CtrlConfApiCallHandler> ctrlConfApiCallHandlerProvider;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     @Bind
     @Mock

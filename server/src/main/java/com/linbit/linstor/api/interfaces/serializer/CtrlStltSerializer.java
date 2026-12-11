@@ -138,6 +138,12 @@ public interface CtrlStltSerializer extends CommonSerializer
             ApiCallRc apiCallRc
         );
 
+        CtrlStltSerializerBuilder notifyForgetPeersResult(
+            Resource rscRef,
+            Collection<Integer> forgottenNodeIdsRef,
+            Collection<Integer> occupiedNodeIdsRef
+        );
+
         CommonSerializerBuilder notifySnapshotRollbackResult(
             Resource rscRef,
             ApiCallRc apiCallRcRef,

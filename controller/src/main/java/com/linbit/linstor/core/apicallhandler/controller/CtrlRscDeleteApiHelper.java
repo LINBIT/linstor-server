@@ -9,7 +9,9 @@ import com.linbit.linstor.api.ApiConsts;
 import com.linbit.linstor.core.apicallhandler.ScopeRunner;
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.AutoHelperContext;
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
+import com.linbit.linstor.core.apicallhandler.controller.helpers.CtrlDrbdNodeIdHelper;
 import com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSatelliteUpdateCaller;
+import com.linbit.linstor.core.apicallhandler.controller.utils.ResourceDataUtils;
 import com.linbit.linstor.core.apicallhandler.response.ApiDatabaseException;
 import com.linbit.linstor.core.apicallhandler.response.ApiRcException;
 import com.linbit.linstor.core.apicallhandler.response.CtrlResponseUtils;
@@ -22,6 +24,7 @@ import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.objects.VolumeDefinition;
 import com.linbit.linstor.dbdrivers.DatabaseException;
+import com.linbit.linstor.layer.resource.CtrlRscLayerDataFactory;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.propscon.InvalidKeyException;
@@ -68,6 +71,8 @@ public class CtrlRscDeleteApiHelper
     private final RetryResourcesTask retryRscTask;
     private final Provider<CtrlRscAutoHelper> rscAutoHelperProvider;
     private final CtrlMinIoSizeHelper minIoSizeHelper;
+    private final CtrlDrbdNodeIdHelper nodeIdHelper;
+    private final CtrlRscLayerDataFactory ctrlRscLayerDataFactory;
 
     @Inject
     public CtrlRscDeleteApiHelper(
@@ -80,7 +85,9 @@ public class CtrlRscDeleteApiHelper
         ScheduleBackupService scheduleServiceRef,
         RetryResourcesTask retryRscTaskRef,
         Provider<CtrlRscAutoHelper> rscAutoHelperProviderRef,
-        CtrlMinIoSizeHelper ctrlMinIoSizeHelperRef
+        CtrlMinIoSizeHelper ctrlMinIoSizeHelperRef,
+        CtrlDrbdNodeIdHelper nodeIdHelperRef,
+        CtrlRscLayerDataFactory ctrlRscLayerDataFactoryRef
     )
     {
         errorReporter = errorReporterRef;
@@ -93,18 +100,15 @@ public class CtrlRscDeleteApiHelper
         retryRscTask = retryRscTaskRef;
         rscAutoHelperProvider = rscAutoHelperProviderRef;
         minIoSizeHelper = ctrlMinIoSizeHelperRef;
+        nodeIdHelper = nodeIdHelperRef;
+        ctrlRscLayerDataFactory = ctrlRscLayerDataFactoryRef;
     }
 
     public void markDeletedWithVolumes(Resource rsc)
     {
         try
         {
-            ResourceDefinition rscDfn = rsc.getResourceDefinition();
-            rsc.markDeleted();
-            if (rscDfn.getNotDeletedDiskfulCount() == 0)
-            {
-                scheduleService.removeTasks(rscDfn);
-            }
+            rsc.getStateFlags().enableFlags(Resource.Flags.DELETE);
 
             Iterator<Volume> volumesIterator = rsc.iterateVolumes();
             while (volumesIterator.hasNext())
@@ -112,6 +116,14 @@ public class CtrlRscDeleteApiHelper
                 Volume vlm = volumesIterator.next();
                 vlm.markDeleted();
             }
+
+            ResourceDefinition rscDfn = rsc.getResourceDefinition();
+            if (rscDfn.getNotDeletedDiskfulCount() == 0)
+            {
+                scheduleService.removeTasks(rscDfn);
+            }
+            nodeIdHelper.trackNodeIdOfDeletedRsc(rsc);
+            ResourceDataUtils.recalculateVolatileRscData(ctrlRscLayerDataFactory, rsc);
         }
         catch (DatabaseException sqlExc)
         {
@@ -123,13 +135,36 @@ public class CtrlRscDeleteApiHelper
     {
         try
         {
-            rsc.markDrbdDeleted();
+            rsc.getStateFlags().enableFlags(Resource.Flags.DRBD_DELETE);
+            nodeIdHelper.trackNodeIdOfDeletedRsc(rsc);
             Iterator<Volume> volumesIterator = rsc.iterateVolumes();
             while (volumesIterator.hasNext())
             {
                 Volume vlm = volumesIterator.next();
                 vlm.markDrbdDeleted();
             }
+            ResourceDataUtils.recalculateVolatileRscData(ctrlRscLayerDataFactory, rsc);
+        }
+        catch (DatabaseException sqlExc)
+        {
+            throw new ApiDatabaseException(sqlExc);
+        }
+    }
+
+    public void unmarkDeletedWithVolumes(Resource rsc)
+    {
+        try
+        {
+            rsc.getStateFlags().disableFlags(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE);
+            Iterator<Volume> volumesIterator = rsc.iterateVolumes();
+            while (volumesIterator.hasNext())
+            {
+                Volume vlm = volumesIterator.next();
+                vlm.getFlags().disableFlags(Volume.Flags.DELETE, Volume.Flags.DRBD_DELETE);
+            }
+
+            nodeIdHelper.untrackNodeIdOfUndeletedRsc(rsc);
+            ResourceDataUtils.recalculateVolatileRscData(ctrlRscLayerDataFactory, rsc);
         }
         catch (DatabaseException sqlExc)
         {
@@ -437,10 +472,25 @@ public class CtrlRscDeleteApiHelper
         return nodePeer;
     }
 
+    /**
+     * For a resource that was not marked for deletion before (node lost), use
+     * {@link #cleanupAndDeleteUnmarked(Resource)}.
+     */
     public void cleanupAndDelete(Resource rsc)
     {
+        ResourceDefinition rscDfn = rsc.getResourceDefinition();
         retryRscTask.remove(rsc);
         deletePrivileged(rsc);
+        nodeIdHelper.releaseForgottenNodeIds(rscDfn);
+    }
+
+    /**
+     * Deletes a resource whose satellite and peers were not told about the deletion.
+     */
+    public void cleanupAndDeleteUnmarked(Resource rsc)
+    {
+        nodeIdHelper.trackNodeIdOfDeletedRsc(rsc);
+        cleanupAndDelete(rsc);
     }
 
     private void deletePrivileged(Resource rsc)

@@ -9,7 +9,6 @@ import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.LinStor;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apicallhandler.controller.autohelper.CtrlRscAutoHelper;
 import com.linbit.linstor.core.apis.ResourceApi;
 import com.linbit.linstor.core.apis.ResourceWithPayloadApi;
@@ -106,9 +105,6 @@ public class RscAutoTieBreakerApiTest extends ApiTestBase
     @Inject private CtrlRscCrtApiCallHandler rscCrtApiCallHandler;
     @Inject private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
     @Inject private CtrlRscAutoHelper ctrlRscAutoHelper;
-
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     // Mocked so the create flow does not block on the resource-ready event: with more than one resource in the
     // definition, waitResourcesReady() waits up to 15s per resource for a resourceStateEvent that no (mocked)

@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package com.linbit.linstor.proto.javainternal.s2c;
+
+// Result of one "forget unknown peers" run for a DRBD resource. A node-id that is in neither list is free in the
+// superblocks of the sending satellite.
+message MsgIntForgetPeersResult {
+
+    string resource_name               = 1;
+    // 'forget-peer' succeeded in this run
+    repeated uint32 forgotten_node_ids = 2;
+    // should be forgotten, but could not be
+    repeated uint32 occupied_node_ids  = 3;
+
+    // next id: 4
+}

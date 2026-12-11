@@ -3,7 +3,6 @@ package com.linbit.linstor.api;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlConfApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRemoteApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.RemoteName;
 import com.linbit.linstor.core.objects.remotes.AbsRemote;
 import com.linbit.linstor.core.objects.remotes.S3Remote;
@@ -21,14 +20,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
-import org.mockito.Mock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -73,10 +70,6 @@ public class RemoteS3Ipv6ApiTest extends ApiTestBase
 
     @Inject
     private Provider<CtrlConfApiCallHandler> ctrlConfApiCallHandlerProvider;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     private HttpServer fakeS3;
     private int fakeS3Port;

@@ -14,6 +14,7 @@ import com.linbit.linstor.core.DbDataInitializer;
 import com.linbit.linstor.core.SatelliteConnectorImpl;
 import com.linbit.linstor.core.SeedDefaultPeerRule;
 import com.linbit.linstor.core.apicallhandler.ApiCallHandlerModule;
+import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.cfg.CtrlConfig;
 import com.linbit.linstor.core.cfg.CtrlConfigModule;
 import com.linbit.linstor.core.identifier.NetInterfaceName;
@@ -122,6 +123,8 @@ import org.junit.rules.Timeout;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
+import reactor.core.scheduler.Scheduler;
+import reactor.test.scheduler.VirtualTimeScheduler;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -181,6 +184,13 @@ public abstract class GenericDbBase implements GenericDbTestConstants
     @Named(NumberPoolModule.LAYER_RSC_ID_POOL)
     protected DynamicNumberPool layerRscIdPoolMock;
     protected AtomicInteger layerRscIdAtomicId = new AtomicInteger();
+
+    @Bind
+    @Mock
+    protected FreeCapacityFetcher freeCapacityFetcher;
+
+    @Bind
+    protected Scheduler scheduler = VirtualTimeScheduler.create();
 
     // mocked manually in setUp and bound in ApiTestModule
     protected SatelliteConnectorImpl satelliteConnector;

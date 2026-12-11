@@ -4,6 +4,8 @@ import com.linbit.ImplementationError;
 import com.linbit.InvalidIpAddressException;
 import com.linbit.InvalidNameException;
 import com.linbit.ValueOutOfRangeException;
+import com.linbit.linstor.InternalApiConsts;
+import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.pojo.RscPojo;
 import com.linbit.linstor.api.pojo.RscPojo.OtherNodeNetInterfacePojo;
 import com.linbit.linstor.api.pojo.RscPojo.OtherRscPojo;
@@ -192,7 +194,7 @@ class StltRscApiCallHandler
 
             rscName = new ResourceName(rscRawData.getName());
             ResourceDefinition.Flags[] rscDfnFlags = ResourceDefinition.Flags.restoreFlags(rscRawData.getRscDfnFlags());
-            ResourceDefinition rscDfn = rscDfnMap.get(rscName);
+            @Nullable ResourceDefinition rscDfn = rscDfnMap.get(rscName);
 
             ResourceGroup rscGrp = rscGrpApiCallHelper.mergeResourceGroup(
                 rscRawData.getRscDfnApi().getResourceGroup()
@@ -237,6 +239,10 @@ class StltRscApiCallHandler
             Props rscDfnProps = rscDfn.getProps();
             rscDfnProps.map().putAll(rscRawData.getRscDfnProps());
             rscDfnProps.keySet().retainAll(rscRawData.getRscDfnProps().keySet());
+            if (rscDfnProps.getNamespace(InternalApiConsts.NAMESPC_INTERNAL_DRBD_NODE_IDS_TO_FORGET) != null)
+            {
+                runForgetPeers = true;
+            }
             errorReporter.logTrace(
                 "resetting flags of rscdfn (%s) to %s",
                 rscDfn,
@@ -294,14 +300,14 @@ class StltRscApiCallHandler
 
                 for (Entry<VolumeNumber, VolumeDefinition> entry : vlmDfnsToDelete.entrySet())
                 {
-                     VolumeDefinition vlmDfn = entry.getValue();
+                    VolumeDefinition vlmDfn = entry.getValue();
                     errorReporter.logTrace("marking vlmDfn (%s) and its volumes as deleted", vlmDfn);
                     Iterator<Volume> iterateVolumes = vlmDfn.iterateVolumes();
-                     while (iterateVolumes.hasNext())
-                     {
+                    while (iterateVolumes.hasNext())
+                    {
                         Volume vlm = iterateVolumes.next();
-                         vlm.markDeleted();
-                     }
+                        vlm.markDeleted();
+                    }
                     vlmDfn.markDeleted();
                 }
             }

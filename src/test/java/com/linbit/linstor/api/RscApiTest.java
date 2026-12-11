@@ -5,7 +5,6 @@ import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apis.ResourceApi;
 import com.linbit.linstor.core.apis.ResourceWithPayloadApi;
 import com.linbit.linstor.core.apis.VolumeApi;
@@ -40,7 +39,6 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -77,9 +75,6 @@ public class RscApiTest extends ApiTestBase
 
     @Mock
     protected ExtToolsManager mockExtToolsMgr;
-
-    @Bind @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     @SuppressWarnings("checkstyle:magicnumber")
     public RscApiTest() throws Exception

@@ -6,7 +6,6 @@ import com.linbit.linstor.api.pojo.VlmDfnWithCreationPayloadPojo;
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlApiCallHandler;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.apis.VolumeDefinitionWithCreationPayload;
 import com.linbit.linstor.core.identifier.VolumeNumber;
 import com.linbit.linstor.core.objects.ResourceDefinition;
@@ -43,10 +42,6 @@ public class VlmDfnCrtApiTest extends ApiTestBase
 
     @Inject
     private Provider<CtrlApiCallHandler> ctrlApiCallHandlerProvider;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     // dependencies of the CtrlApiCallHandler facade that no test module provides
     @Bind

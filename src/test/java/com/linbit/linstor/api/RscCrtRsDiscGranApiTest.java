@@ -5,7 +5,6 @@ import com.linbit.linstor.annotation.Nullable;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDfnApiCallHelper;
-import com.linbit.linstor.core.apicallhandler.controller.FreeCapacityFetcher;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.StorPoolName;
@@ -33,7 +32,6 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
 
-import com.google.inject.testing.fieldbinder.Bind;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
@@ -64,10 +62,6 @@ public class RscCrtRsDiscGranApiTest extends ApiTestBase
     private CtrlRscCrtApiHelper ctrlRscCrtApiHelper;
     @Inject
     private CtrlRscDfnApiCallHelper ctrlRscDfnApiCallHelper;
-
-    @Bind
-    @Mock
-    protected FreeCapacityFetcher freeCapacityFetcher;
 
     @Mock
     protected Peer mockSatellite1;

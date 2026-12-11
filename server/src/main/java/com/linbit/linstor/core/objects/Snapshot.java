@@ -227,9 +227,7 @@ public class Snapshot extends AbsResource<Snapshot> // TODO: add SnapshotConnect
         return flags;
     }
 
-    @Override
-    public void markDeleted()
-        throws DatabaseException
+    public void markDeleted() throws DatabaseException
     {
         getFlags().enableFlags(Flags.DELETE);
     }

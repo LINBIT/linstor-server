@@ -290,19 +290,6 @@ public class Resource extends AbsResource<Resource>
     }
 
     @Override
-    public void markDeleted() throws DatabaseException
-    {
-        checkDeleted();
-        getStateFlags().enableFlags(Flags.DELETE);
-    }
-
-    public void markDrbdDeleted() throws DatabaseException
-    {
-        checkDeleted();
-        getStateFlags().enableFlags(Flags.DRBD_DELETE);
-    }
-
-    @Override
     public void delete()
         throws DatabaseException
     {
