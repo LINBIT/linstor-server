@@ -61,9 +61,12 @@ public class CbtSessions
     {
         try (var ignore = MDC.putCloseable(ErrorReporter.LOGID, ErrorReporter.getNewLogId()))
         {
-            JsonGenTypes.CbtSessionStart startData = objectMapper.readValue(
+            // without a body (or node) LINSTOR picks the node
+            JsonGenTypes.CbtSessionStart startData = RequestHelper.parseJsonOrDefault(
+                objectMapper,
                 jsonData,
-                JsonGenTypes.CbtSessionStart.class
+                JsonGenTypes.CbtSessionStart.class,
+                JsonGenTypes.CbtSessionStart::new
             );
             requestHelper.doFlux(
                 ApiConsts.API_CRT_CBT_SESSION,

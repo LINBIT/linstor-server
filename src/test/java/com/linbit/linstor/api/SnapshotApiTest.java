@@ -6,6 +6,7 @@ import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.backupshipping.BackupShippingUtils;
 import com.linbit.linstor.core.ApiTestBase;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlCbtSessionApiCallHandler.CbtSessionInfo;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlSnapshotCrtApiCallHandler;
@@ -27,6 +28,7 @@ import com.linbit.linstor.core.identifier.VolumeNumber;
 import com.linbit.linstor.core.objects.FreeSpaceMgr;
 import com.linbit.linstor.core.objects.Node;
 import com.linbit.linstor.core.objects.Resource;
+import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.Snapshot;
 import com.linbit.linstor.core.objects.SnapshotDefinition;
 import com.linbit.linstor.core.objects.SnapshotVolumeDefinition;
@@ -631,6 +633,130 @@ public class SnapshotApiTest extends ApiTestBase
         // finishing can be retried
         assertThat(getCbtSessionMark()).isEqualTo("TestRsc_cbt_000000");
         assertThat(rscDfnMap.get(tmpRscName)).isNotNull();
+    }
+
+    @Test
+    public void cbtSessionWithoutNodePicksNodeWhereRscIsNotInUse() throws Exception
+    {
+        deployTestResource(DeviceProviderKind.LVM_THIN);
+        deployTestResourceOnNode2();
+        satelliteOnline();
+        createCbtSnapshotOnBothNodes();
+        // the workload runs on the first node, which comes first otherwise
+        satelliteState.setOnResource(testRscName, SatelliteResourceState::setInUse, Boolean.TRUE);
+        satelliteState2.setOnResource(testRscName, SatelliteResourceState::setInUse, Boolean.FALSE);
+        stubCbtSessionOpen(mockSatellite2);
+
+        CbtSessionInfo info = cbtSessionApiCallHandlerProvider.get()
+            .startSession(TEST_RSC_NAME, TEST_SNAP_NAME, null)
+            .contextWrite(contextWrite())
+            .block();
+
+        assertThat(info).isNotNull();
+        assertThat(info.nodeName()).isEqualTo(TEST_NODE_2_NAME);
+        Mockito.verify(mockSatellite, Mockito.never())
+            .apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_OPEN), Mockito.any());
+        // the data is read where the snapshot is, no diskless replica
+        ResourceDefinition tmpRscDfn = rscDfnMap.get(new ResourceName(info.rscName()));
+        assertThat(tmpRscDfn.getResourceCount()).isEqualTo(1);
+        assertThat(tmpRscDfn.getResource(testNode2Name)).isNotNull();
+    }
+
+    @Test
+    public void cbtSessionWithoutNodeAndNoOnlineSnapshotNode() throws Exception
+    {
+        deployTestResource(DeviceProviderKind.LVM_THIN);
+        SnapshotDefinition snapDfn = createSnapshotOnNode(
+            rscDfnMap.get(testRscName).getResource(testNodeName),
+            TEST_SNAP_NAME
+        );
+        setCbtSnapshot(snapDfn);
+
+        assertCbtSessionFails(
+            ApiConsts.FAIL_NOT_CONNECTED,
+            cbtSessionApiCallHandlerProvider.get().startSession(TEST_RSC_NAME, TEST_SNAP_NAME, null)
+        );
+        assertThat(rscDfnMap.keySet()).containsExactly(testRscName);
+    }
+
+    /**
+     * Creates the second node with the test storage pool and the test resource, both online.
+     */
+    private void deployTestResourceOnNode2() throws Exception
+    {
+        satelliteState2 = new SatelliteState();
+        stubSatellitePeer(mockSatellite2, mockExtToolsMgr, satelliteState2, true);
+
+        enterScope();
+
+        testNode2 = nodeFactory.create(testNode2Name, Node.Type.SATELLITE, null);
+        testNode2.setPeer(mockSatellite2);
+        nodesMap.put(testNode2Name, testNode2);
+
+        StorPoolDefinition storPoolDfn = storPoolDfnMap.get(testStorPoolName);
+        StorPool storPool = storPoolFactory.create(
+            testNode2,
+            storPoolDfn,
+            DeviceProviderKind.LVM_THIN,
+            getFreeSpaceMgr(storPoolDfn, testNode2),
+            false
+        );
+        storPool.getFreeSpaceTracker().setCapacityInfo(10_000_000, 10_000_000);
+
+        Map<String, String> rscProps = new TreeMap<>();
+        rscProps.put(ApiConsts.KEY_STOR_POOL_NAME, TEST_SP_NAME);
+        ctrlRscCrtApiHelper.createResourceDb(
+            TEST_NODE_2_NAME,
+            TEST_RSC_NAME,
+            0L,
+            rscProps,
+            Collections.emptyList(),
+            null,
+            null,
+            null,
+            null,
+            Collections.emptyList(),
+            Resource.DiskfulBy.USER,
+            false
+        );
+
+        leaveScope();
+    }
+
+    /**
+     * Creates the test snapshot as a successful CBT snapshot on the first and the second node.
+     */
+    private void createCbtSnapshotOnBothNodes() throws Exception
+    {
+        ResourceDefinition rscDfn = rscDfnMap.get(testRscName);
+        SnapshotDefinition snapDfn = createSnapshotOnNode(rscDfn.getResource(testNodeName), TEST_SNAP_NAME);
+        addSnapshotOnNode(snapDfn, rscDfn.getResource(testNode2Name));
+        setCbtSnapshot(snapDfn);
+    }
+
+    /**
+     * Flags the snapshot as CBT snapshot with a bookmark id, as a successful CBT snapshot has it.
+     */
+    private void setCbtSnapshot(SnapshotDefinition snapDfn) throws Exception
+    {
+        enterScope();
+        snapDfn.getFlags().enableFlags(SnapshotDefinition.Flags.CBT);
+        snapDfn.getSnapDfnProps().setProp(ApiConsts.KEY_CBT_ID, "1", ApiConsts.NAMESPC_CBT);
+        leaveScope();
+    }
+
+    /**
+     * Lets the given mocked satellite answer open requests of CBT sessions successfully.
+     */
+    private void stubCbtSessionOpen(Peer satelliteRef) throws Exception
+    {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        MsgIntCbtSession.getDefaultInstance().writeDelimitedTo(baos);
+        byte[] answer = baos.toByteArray();
+        Mockito.when(
+            satelliteRef.apiCall(Mockito.eq(InternalApiConsts.API_REQUEST_CBT_SESSION_OPEN), Mockito.any())
+        )
+            .thenAnswer(ignored -> Flux.just(new ByteArrayInputStream(answer)));
     }
 
     /**

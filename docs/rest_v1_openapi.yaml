@@ -3290,11 +3290,15 @@ paths:
         deleted before the session is finished. Starting can take a while on thick LVM storage, where the restore
         copies the whole snapshot.
 
+        Without a `node` (or without a request body) LINSTOR picks a node holding the snapshot, preferably one
+        where the resource is not in use, and the data is readable there (`node` of the response). This is for
+        integrations that can read the data on any node.
+
         A backup cycle with changed block tracking:
         1. Create a CBT snapshot of the resource (`POST .../snapshots` with `"flags": ["CBT"]`). It ends the
            tracking interval of the previous CBT snapshot and starts a new one. As each CBT snapshot does this, only
            one backup chain per resource can use changed block tracking.
-        2. Start a CBT session on the node that runs the backup.
+        2. Start a CBT session on the node that runs the backup, or on a node picked by LINSTOR.
         3. For each volume, request the extents page by page (`start_offset`, `next_offset`). If `base_cbt_id` is
            the `cbt_id` of the last successful backup, reading the `dirty` extents from `device_path` is an
            incremental backup. Otherwise, or if the request fails with FAIL_CBT_FULL_BACKUP_REQUIRED (e.g. the
@@ -8803,12 +8807,10 @@ components:
             type: string
     CbtSessionStart:
       type: object
-      required:
-        - node
       properties:
         node:
           type: string
-          description: Node where the snapshot's data has to be readable
+          description: Node where the snapshot's data has to be readable. If omitted, LINSTOR picks a node.
     CbtSession:
       type: object
       required:

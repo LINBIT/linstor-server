@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   supports deactivation
 - Controller: `[http] enabled = false` now only disables the plain HTTP listener, HTTPS stays available if it is
   configured (GitHub #595)
+- Snapshot: A CBT session can be started without a node; LINSTOR then picks a node holding the snapshot, preferably
+  one where the resource is not in use
 
 ### Fixed
 

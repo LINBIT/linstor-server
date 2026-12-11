@@ -67,7 +67,8 @@ import reactor.core.scheduler.Scheduler;
  * <ul>
  *   <li>The data path: the snapshot restored into a temporary resource definition ("&lt;rsc&gt;_cbt_&lt;hex&gt;")
  *     with one diskful replica on a node holding the snapshot (the "snapshot node") and, if the integration runs
- *     elsewhere, a diskless replica on the integration's node (the "session node"). The integration reads the DRBD
+ *     elsewhere, a diskless replica on the integration's node (the "session node"). An integration that does not care
+ *     where it reads gives no node, the snapshot node is then also the session node. The integration reads the DRBD
  *     devices of the session node, which the satellites set read-only. Nothing reads the metadata of the temporary
  *     resource; the restore stops the tracking it copied from the snapshot.</li>
  *   <li>The extents: the snapshot node opens the snapshot below DRBD read-only (as a clone opens its source
@@ -192,7 +193,13 @@ public class CtrlCbtSessionApiCallHandler
         return getProp(rscDfnRef.getProps(), InternalApiConsts.KEY_CBT_SESSION_SNAPSHOT) != null;
     }
 
-    public Mono<CbtSessionInfo> startSession(String rscNameStr, String snapNameStr, String nodeNameStr)
+    /**
+     * Starts the CBT session of the snapshot, see the class description.
+     *
+     * @param nodeNameStr the session node, where the integration reads the data. Without one, the session reads it
+     *     on the snapshot node, picked as {@link #selectSnapshotNode} does.
+     */
+    public Mono<CbtSessionInfo> startSession(String rscNameStr, String snapNameStr, @Nullable String nodeNameStr)
     {
         ResourceName rscName = LinstorParsingUtils.asRscName(rscNameStr);
         SnapshotName snapName = LinstorParsingUtils.asSnapshotName(snapNameStr);
@@ -277,14 +284,14 @@ public class CtrlCbtSessionApiCallHandler
     private PreparedSession prepareSessionInTransaction(
         ResourceName rscName,
         SnapshotName snapName,
-        String nodeNameStr
+        @Nullable String nodeNameStr
     )
     {
         try
         {
             ResourceDefinition rscDfn = ctrlApiDataLoader.loadRscDfn(rscName);
             SnapshotDefinition snapDfn = ctrlApiDataLoader.loadSnapshotDfn(rscDfn, snapName);
-            Node node = ctrlApiDataLoader.loadNode(nodeNameStr);
+            @Nullable Node node = nodeNameStr == null ? null : ctrlApiDataLoader.loadNode(nodeNameStr);
 
             if (!snapDfn.getFlags().isSet(SnapshotDefinition.Flags.CBT))
             {
@@ -312,7 +319,7 @@ public class CtrlCbtSessionApiCallHandler
                         .build()
                 );
             }
-            if (!node.getPeer().isOnline())
+            if (node != null && !node.getPeer().isOnline())
             {
                 throw new ApiRcException(
                     ApiCallRcImpl.simpleEntry(
@@ -323,6 +330,7 @@ public class CtrlCbtSessionApiCallHandler
                 );
             }
             final Node snapNode = selectSnapshotNode(snapDfn, node);
+            final Node sessionNode = node == null ? snapNode : node;
 
             ResourceName tmpRscName = generateTmpRscName(rscName);
             List<String> layerStack = new ArrayList<>();
@@ -357,7 +365,7 @@ public class CtrlCbtSessionApiCallHandler
             Props tmpProps = tmpRscDfn.getProps();
             setCbtProp(tmpProps, InternalApiConsts.KEY_CBT_SESSION_SOURCE_RSC, rscName.displayValue);
             setCbtProp(tmpProps, InternalApiConsts.KEY_CBT_SESSION_SNAPSHOT, snapName.displayValue);
-            setCbtProp(tmpProps, InternalApiConsts.KEY_CBT_SESSION_NODE, node.getName().displayValue);
+            setCbtProp(tmpProps, InternalApiConsts.KEY_CBT_SESSION_NODE, sessionNode.getName().displayValue);
             setCbtProp(tmpProps, InternalApiConsts.KEY_CBT_SESSION_SNAPSHOT_NODE, snapNode.getName().displayValue);
             setCbtProp(
                 tmpProps,
@@ -366,7 +374,7 @@ public class CtrlCbtSessionApiCallHandler
             );
 
             ctrlTransactionHelper.commit();
-            return new PreparedSession(rscName, snapName, tmpRscName, snapNode.getName(), node.getName());
+            return new PreparedSession(rscName, snapName, tmpRscName, snapNode.getName(), sessionNode.getName());
         }
         catch (InvalidKeyException | InvalidValueException exc)
         {
@@ -379,21 +387,40 @@ public class CtrlCbtSessionApiCallHandler
     }
 
     /**
-     * The diskful replica of the temporary resource goes to the given node if it holds the snapshot, else to another
-     * node holding it. The node needs the source resource (diskful) and has to be online.
+     * The diskful replica of the temporary resource goes to a node holding the snapshot. The node needs the source
+     * resource (diskful) and has to be online. The given node comes first, then a node where the source resource is
+     * not in use, so that the backup's reads do not load the node of the workload, then any other.
      */
-    private Node selectSnapshotNode(SnapshotDefinition snapDfn, Node preferredNode)
+    private Node selectSnapshotNode(SnapshotDefinition snapDfn, @Nullable Node preferredNode)
     {
         ResourceDefinition rscDfn = snapDfn.getResourceDefinition();
         @Nullable Node ret = null;
+        int retRank = Integer.MAX_VALUE;
         for (Snapshot snap : snapDfn.getAllSnapshots())
         {
             Node snapNode = snap.getNode();
             @Nullable Resource rsc = rscDfn.getResource(snapNode.getName());
             if (rsc != null && !rsc.isDrbdDiskless() && !snap.getFlags().isSet(Snapshot.Flags.DELETE) &&
-                snapNode.getPeer().isOnline() && (ret == null || snapNode.equals(preferredNode)))
+                snapNode.getPeer().isOnline())
             {
-                ret = snapNode;
+                int rank;
+                if (snapNode.equals(preferredNode))
+                {
+                    rank = 0;
+                }
+                else if (rscDfn.anyResourceInUse(rsc::equals).isEmpty())
+                {
+                    rank = 1;
+                }
+                else
+                {
+                    rank = 2;
+                }
+                if (rank < retRank)
+                {
+                    ret = snapNode;
+                    retRank = rank;
+                }
             }
         }
         if (ret == null)

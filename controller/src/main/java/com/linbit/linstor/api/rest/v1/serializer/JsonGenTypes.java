@@ -1439,9 +1439,9 @@ public class JsonGenTypes
     public static class CbtSessionStart
     {
         /**
-         * Node where the snapshot's data has to be readable
+         * Node where the snapshot's data has to be readable. If omitted, LINSTOR picks a node.
          */
-        public String node;
+        public @Nullable String node;
     }
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
