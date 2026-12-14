@@ -16,8 +16,10 @@ import org.junit.rules.TemporaryFolder;
 import org.mockito.MockedStatic;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 
 /**
@@ -154,6 +156,19 @@ public class BlockSizeInfoTest
     }
 
     @Test
+    public void deviceNumberOnlyPartitionUsesQueueOfDisk() throws IOException
+    {
+        Path partition = sysClassBlock.resolve("vdc1").toRealPath();
+        Files.createSymbolicLink(sysDevBlock.resolve("252:1"), sysDevBlock.relativize(partition));
+        Path alias = Files.createFile(devDir.resolve("partition-alias"));
+        devNumbers.put(alias, "252:1");
+        assertEquals(getQueueDir("vdc"), getQueueDir("partition-alias"));
+        assertEquals(4096, getSize("partition-alias", PHY_BLK_SIZE));
+        assertEquals(32768, getSize("partition-alias", OPT_IO_SIZE));
+        assertEquals(512, getSize("partition-alias", DISC_GRAN));
+    }
+
+    @Test
     public void symlinkedDevice()
     {
         assertEquals(65536, getSize("vg/lv", DISC_GRAN));
@@ -225,6 +240,13 @@ public class BlockSizeInfoTest
     }
 
     @Test
+    public void inputWithoutBasenameFailsGracefully()
+    {
+        assertThrows(IOException.class, () -> getQueueDir("/"));
+        assertEquals(DFLT, getSize("/", PHY_BLK_SIZE));
+    }
+
+    @Test
     public void queueDirOfDeviceWithoutQueueThrows()
     {
         assertThrows(IOException.class, () -> getQueueDir("holder"));
@@ -234,10 +256,10 @@ public class BlockSizeInfoTest
     public void completeMeasurementUsesResolvedQueue() throws IOException
     {
         BlockSizeInfo.BlockSizes diskSizes = new BlockSizeInfo.BlockSizes(4096, 32768, 512);
-        assertEquals(diskSizes, BlockSizeInfo.readBlockSizesFromQueue(getQueueDir("vdc")));
-        assertEquals(diskSizes, BlockSizeInfo.readBlockSizesFromQueue(getQueueDir("vdc1")));
+        assertEquals(diskSizes, readBlockSizes(getQueueDir("vdc")));
+        assertEquals(diskSizes, readBlockSizes(getQueueDir("vdc1")));
         assertEquals(new BlockSizeInfo.BlockSizes(4096, 0, 65536),
-            BlockSizeInfo.readBlockSizesFromQueue(getQueueDir("vg/lv5")));
+            readBlockSizes(getQueueDir("vg/lv5")));
     }
 
     @Test
@@ -246,7 +268,7 @@ public class BlockSizeInfoTest
         Path queue = getQueueDir("vdc");
         writeFile(queue.resolve(OPT_IO_SIZE), "0\n");
         writeFile(queue.resolve(DISC_GRAN), "0\n");
-        assertEquals(new BlockSizeInfo.BlockSizes(4096, 0, 0), BlockSizeInfo.readBlockSizesFromQueue(queue));
+        assertEquals(new BlockSizeInfo.BlockSizes(4096, 0, 0), readBlockSizes(queue));
     }
 
     @Test
@@ -254,7 +276,7 @@ public class BlockSizeInfoTest
     {
         Path queue = getQueueDir("vdc");
         Files.delete(queue.resolve(OPT_IO_SIZE));
-        assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+        assertThrows(IOException.class, () -> readBlockSizes(queue));
     }
 
     @Test
@@ -267,7 +289,7 @@ public class BlockSizeInfoTest
             {
                 files.when(() -> Files.newInputStream(queue.resolve(attribute)))
                     .thenThrow(new IOException("read failed"));
-                IOException failure = assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+                IOException failure = assertThrows(IOException.class, () -> readBlockSizes(queue));
                 assertEquals("read failed", failure.getMessage());
             }
         }
@@ -280,7 +302,7 @@ public class BlockSizeInfoTest
         for (String value : new String[] {"", "not-a-number\n"})
         {
             writeFile(queue.resolve(PHY_BLK_SIZE), value);
-            assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+            assertThrows(IOException.class, () -> readBlockSizes(queue));
             assertEquals(DFLT, getSize("vdc", PHY_BLK_SIZE));
         }
     }
@@ -290,7 +312,7 @@ public class BlockSizeInfoTest
     {
         Path queue = getQueueDir("vdc");
         deleteQueue(queue);
-        assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+        assertThrows(IOException.class, () -> readBlockSizes(queue));
     }
 
     @Test
@@ -316,7 +338,25 @@ public class BlockSizeInfoTest
                 deleteQueue(queue);
                 return stream;
             });
-            assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+            assertThrows(IOException.class, () -> readBlockSizes(queue));
+        }
+    }
+
+    private BlockSizeInfo.BlockSizes readBlockSizes(Path queue) throws IOException
+    {
+        Path device = devDir.resolve("measured-device");
+        try (MockedStatic<BlockSizeInfo> blockSizes = mockStatic(BlockSizeInfo.class, CALLS_REAL_METHODS))
+        {
+            blockSizes.when(() -> BlockSizeInfo.getQueueDir(device)).thenReturn(queue);
+            blockSizes.clearInvocations();
+            try
+            {
+                return BlockSizeInfo.readBlockSizes(device);
+            }
+            finally
+            {
+                blockSizes.verify(() -> BlockSizeInfo.getQueueDir(device));
+            }
         }
     }
 
@@ -369,6 +409,29 @@ public class BlockSizeInfoTest
             files.when(() -> Files.readAttributes(device, "unix:mode,rdev"))
                 .thenReturn(Map.of("mode", 0060660, "rdev", rdev));
             assertEquals(expected, BlockSizeInfo.getDevNumber(device));
+        }
+    }
+
+    @Test
+    public void unsupportedDeviceAttributesBecomeIoException()
+    {
+        assertAttributeReadFailure(new UnsupportedOperationException("unix attributes unavailable"));
+    }
+
+    @Test
+    public void invalidDeviceAttributesBecomeIoException()
+    {
+        assertAttributeReadFailure(new IllegalArgumentException("unknown attribute"));
+    }
+
+    private void assertAttributeReadFailure(RuntimeException cause)
+    {
+        Path device = devDir.resolve("block-device");
+        try (MockedStatic<Files> files = mockStatic(Files.class))
+        {
+            files.when(() -> Files.readAttributes(device, "unix:mode,rdev")).thenThrow(cause);
+            IOException failure = assertThrows(IOException.class, () -> BlockSizeInfo.getDevNumber(device));
+            assertSame(cause, failure.getCause());
         }
     }
 
