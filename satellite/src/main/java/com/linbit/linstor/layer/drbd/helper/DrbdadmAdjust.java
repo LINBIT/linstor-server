@@ -60,6 +60,7 @@ public class DrbdadmAdjust
     public void adjust() throws ExtCmdFailedException, StorageException
     {
         boolean retry;
+        boolean unknownPeersDeleted = false;
         int attempt = 0;
         do
         {
@@ -75,6 +76,13 @@ public class DrbdadmAdjust
                 if (retry)
                 {
                     attempt++;
+                }
+                else if (!unknownPeersDeleted && !skipNet && deleteUnknownPeers())
+                {
+                    // only once. if the adjust fails again, it failed for a different reason
+                    unknownPeersDeleted = true;
+                    drbdForgetUnknownPeers.forgetUnknownPeersIfNeeded(drbdRscData);
+                    retry = true;
                 }
                 else
                 {
@@ -116,6 +124,50 @@ public class DrbdadmAdjust
                 )
             );
         }
+    }
+
+    /**
+     * Runs "drbdsetup del-peer" for every connection that LINSTOR does not know.
+     * <p>"drbdadm adjust" deletes such connections late. An earlier step of the adjust can fail because of them. For
+     * example, a "disconnect" of a known peer (changed path) is refused with "No quorum" while the connection and the
+     * peer slot of a lost node still count as a voter. Then the "del-peer" of the adjust never runs and every
+     * following adjust fails the same way.</p>
+     *
+     * @return {@code true} if at least one connection was deleted, so that retrying the adjust makes sense
+     */
+    private boolean deleteUnknownPeers()
+    {
+        boolean ret = false;
+        String rscName = drbdRscData.getSuffixedResourceName();
+        for (Integer nodeId : drbdForgetUnknownPeers.getUnknownConnectedNodeIds(drbdRscData))
+        {
+            try
+            {
+                errorReporter.logWarning(
+                    "drbdadm adjust of resource %s failed. Deleting the connection to node-id %d, which LINSTOR " +
+                        "does not know, before the adjust is retried.",
+                    rscName,
+                    nodeId
+                );
+                utils.deletePeer(rscName, nodeId);
+                ret = true;
+            }
+            catch (ExtCmdFailedException exc)
+            {
+                errorReporter.logWarning(
+                    "'drbdsetup del-peer %s %d' failed: %s",
+                    rscName,
+                    nodeId,
+                    exc.getMessage()
+                );
+            }
+        }
+        if (ret)
+        {
+            // the peer slots of the deleted connections are still occupied
+            drbdRscData.setRunForgetPeers(true);
+        }
+        return ret;
     }
 
     private boolean checkRetryOnResizeNotAllowedDuringResync(@Nullable OutputData outputDataRef, int attemptRef)

@@ -13,6 +13,7 @@ import com.linbit.linstor.core.apicallhandler.StltExtToolsChecker;
 import com.linbit.linstor.core.identifier.VolumeNumber;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.layer.drbd.drbdstate.DiskState;
+import com.linbit.linstor.layer.drbd.drbdstate.DrbdConnection;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdResource;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdStateStore;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdVolume;
@@ -271,11 +272,48 @@ public class DrbdForgetUnknownPeers
         // we only care about those nodeIds that look occupied because we can always safely ignore unoccupied slots
         ret.addAll(getOccupiedNodeIds(drbdRscDataRef));
 
-        // remove all node-ids that are known by LINSTOR. that includes the local node-id as well as all diskful and
-        // diskless peers. a peer with the DELETE flag is not known in this sense: it is no longer part of the .res
-        // file, so the adjust that ran before us removed its connection and its slot is forgotten here. such a
-        // peer stays known only if another peer uses the same node-id (shared storage pool). a peer that only has
-        // DRBD_DELETE set is still in the .res file and therefore still connected.
+        removeKnownNodeIds(ret, drbdRscDataRef);
+        return ret;
+    }
+
+    /**
+     * Returns the node-ids of all DRBD connections of the given resource that LINSTOR does not know. A failed
+     * "drbdadm adjust" might have left such connections behind, since it removes them late. This method does not
+     * change anything in DRBD.
+     */
+    public Set<Integer> getUnknownConnectedNodeIds(DrbdRscData<Resource> drbdRscDataRef)
+    {
+        Set<Integer> ret = new TreeSet<>();
+        try
+        {
+            @Nullable DrbdResource drbdResource = drbdState.getDrbdResource(
+                drbdRscDataRef.getSuffixedResourceName()
+            );
+            if (drbdResource != null)
+            {
+                for (DrbdConnection drbdConnection : drbdResource.getConnectionsMap().values())
+                {
+                    ret.add(drbdConnection.getPeerNodeId());
+                }
+                removeKnownNodeIds(ret, drbdRscDataRef);
+            }
+        }
+        catch (NoInitialStateException exc)
+        {
+            // ignored - without the DRBD state we do not know of any connection
+        }
+        return ret;
+    }
+
+    /**
+     * Removes all node-ids that are known by LINSTOR. That includes the local node-id as well as all diskful and
+     * diskless peers. A peer with the DELETE flag is not known in this sense: it is no longer part of the .res
+     * file, so a successful adjust removes its connection and its slot has to be forgotten. Such a peer stays known
+     * only if another peer uses the same node-id (shared storage pool). A peer that only has DRBD_DELETE set is
+     * still in the .res file and therefore still connected.
+     */
+    private void removeKnownNodeIds(Set<Integer> nodeIdsRef, DrbdRscData<Resource> drbdRscDataRef)
+    {
         for (DrbdRscData<Resource> drbdRscData : drbdRscDataRef.getRscDfnLayerObject().getDrbdRscDataList())
         {
             if (drbdRscData.equals(drbdRscDataRef) ||
@@ -283,10 +321,9 @@ public class DrbdForgetUnknownPeers
                     .getStateFlags()
                     .isUnset(Resource.Flags.DELETE))
             {
-                ret.remove(drbdRscData.getNodeId().value);
+                nodeIdsRef.remove(drbdRscData.getNodeId().value);
             }
         }
-        return ret;
     }
 
     /**

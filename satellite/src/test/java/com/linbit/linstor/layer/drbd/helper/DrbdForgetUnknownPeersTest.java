@@ -15,9 +15,11 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.types.NodeId;
 import com.linbit.linstor.layer.drbd.drbdstate.DiskState;
+import com.linbit.linstor.layer.drbd.drbdstate.DrbdConnection;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdResource;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdStateStore;
 import com.linbit.linstor.layer.drbd.drbdstate.DrbdVolume;
+import com.linbit.linstor.layer.drbd.drbdstate.NoInitialStateException;
 import com.linbit.linstor.layer.drbd.utils.DrbdAdm;
 import com.linbit.linstor.layer.drbd.utils.MdSuperblockBuffer;
 import com.linbit.linstor.netcom.Peer;
@@ -84,6 +86,7 @@ public class DrbdForgetUnknownPeersTest
     private static final int KNOWN_PEER_NODE_ID = 1;
     private static final int STALE_NODE_ID = 5;
     private static final int STALE_DISKLESS_NODE_ID = 9;
+    private static final int DELETING_PEER_NODE_ID = 3;
 
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
@@ -299,6 +302,25 @@ public class DrbdForgetUnknownPeersTest
         Mockito.verifyNoInteractions(drbdAdm);
         Mockito.verify(rscData, Mockito.never()).setRunForgetPeers(Mockito.anyBoolean());
         assertThat(errorReportCount()).isZero();
+    }
+
+    @Test
+    public void unknownConnectionsAreThoseOfUnknownAndDeletingPeers() throws Exception
+    {
+        addPeer(DELETING_PEER_NODE_ID, true);
+        events2Connections(KNOWN_PEER_NODE_ID, DELETING_PEER_NODE_ID, STALE_NODE_ID);
+
+        assertThat(forgetUnknownPeers.getUnknownConnectedNodeIds(rscData))
+            .containsExactlyInAnyOrder(DELETING_PEER_NODE_ID, STALE_NODE_ID);
+        Mockito.verifyNoInteractions(drbdAdm);
+    }
+
+    @Test
+    public void noUnknownConnectionsWithoutDrbdState() throws Exception
+    {
+        Mockito.when(drbdState.getDrbdResource(RSC_NAME)).thenThrow(new NoInitialStateException("test"));
+
+        assertThat(forgetUnknownPeers.getUnknownConnectedNodeIds(rscData)).isEmpty();
     }
 
     @Test
@@ -706,6 +728,20 @@ public class DrbdForgetUnknownPeersTest
     /**
      * Lets the events2 tracker know the resource, with one volume per given disk state.
      */
+    private void events2Connections(int... peerNodeIdsRef) throws Exception
+    {
+        DrbdResource drbdRsc = Mockito.mock(DrbdResource.class);
+        Map<String, DrbdConnection> connections = new TreeMap<>();
+        for (int peerNodeId : peerNodeIdsRef)
+        {
+            DrbdConnection drbdConnection = Mockito.mock(DrbdConnection.class);
+            Mockito.when(drbdConnection.getPeerNodeId()).thenReturn(peerNodeId);
+            connections.put("peer" + peerNodeId, drbdConnection);
+        }
+        Mockito.when(drbdRsc.getConnectionsMap()).thenReturn(connections);
+        Mockito.when(drbdState.getDrbdResource(RSC_NAME)).thenReturn(drbdRsc);
+    }
+
     private void events2DiskStates(DiskState... diskStatesRef) throws Exception
     {
         DrbdResource drbdRsc = Mockito.mock(DrbdResource.class);
