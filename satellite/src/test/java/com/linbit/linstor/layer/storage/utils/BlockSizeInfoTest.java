@@ -19,6 +19,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 
@@ -440,5 +442,109 @@ public class BlockSizeInfoTest
     {
         Path file = Files.createFile(devDir.resolve("regular"));
         assertThrows(IOException.class, () -> BlockSizeInfo.getDevNumber(file));
+    }
+
+    @Test
+    public void publicMeasurementPropagatesResolutionFailure() throws IOException
+    {
+        Path device = devDir.resolve("unresolved-device");
+        IOException expected = new IOException("device disappeared before resolution");
+        try (MockedStatic<BlockSizeInfo> blockSizes = mockStatic(BlockSizeInfo.class, CALLS_REAL_METHODS))
+        {
+            blockSizes.when(() -> BlockSizeInfo.getQueueDir(device)).thenThrow(expected);
+            assertSame(expected, assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizes(device)));
+        }
+    }
+
+    @Test
+    public void publicResolverUsesDeviceNumberFallback() throws IOException
+    {
+        Path device = devDir.resolve("mapper/vg-lv5");
+        Path expectedQueue = getQueueDir("vg/lv5");
+        try (
+            MockedStatic<Files> files = mockStatic(Files.class, CALLS_REAL_METHODS);
+            MockedStatic<BlockSizeInfo> blockSizes = mockStatic(BlockSizeInfo.class, CALLS_REAL_METHODS)
+        )
+        {
+            files.when(() -> Files.readAttributes(device, "unix:mode,rdev"))
+                .thenReturn(Map.of("mode", 0060660, "rdev", 0xFC05L));
+            // Check the public wrapper's production arguments before mapping only the roots to our fixture.
+            blockSizes.when(() -> BlockSizeInfo.getQueueDir(
+                eq(Path.of("/sys/class/block")), any(Path.class), any(BlockSizeInfo.DevNumberResolver.class), eq(device)
+            )).thenAnswer(invocation ->
+            {
+                assertEquals(Path.of("/sys/dev/block"), invocation.getArgument(1));
+                return BlockSizeInfo.getQueueDir(sysClassBlock, sysDevBlock, invocation.getArgument(2), device);
+            });
+            assertEquals(expectedQueue, BlockSizeInfo.getQueueDir(device));
+            assertEquals(new BlockSizeInfo.BlockSizes(4096, 0, 65536), BlockSizeInfo.readBlockSizes(device));
+            Files.delete(sysDevBlock.resolve("252:5"));
+            assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizes(device));
+        }
+    }
+
+    @Test
+    public void publicGettersRetainDefaultsForUnresolvedDevice()
+    {
+        Path device = devDir.resolve("missing-device");
+        assertEquals(512, BlockSizeInfo.getPhysicalBlockSize(device));
+        assertEquals(512, BlockSizeInfo.getPhysicalBlockSize(device.toString()));
+        assertEquals(0, BlockSizeInfo.getOptimalIoSize(device));
+        assertEquals(0, BlockSizeInfo.getDiscardGranularity(device));
+        assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizes(device));
+    }
+
+    @Test
+    public void shortReadsProduceCompleteMeasurement() throws IOException
+    {
+        assertEquals(new BlockSizeInfo.BlockSizes(4096, 32768, 512), readChunkedMeasurement(false));
+    }
+
+    @Test
+    public void readFailureAfterNumericPrefixRejectsMeasurement()
+    {
+        IOException failure = assertThrows(IOException.class, () -> readChunkedMeasurement(true));
+        assertEquals("failed after numeric prefix", failure.getMessage());
+    }
+
+    private BlockSizeInfo.BlockSizes readChunkedMeasurement(boolean failAfterPrefix) throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        InputStream chunks = new InputStream()
+        {
+            private final byte[] value = "4096\n".getBytes(StandardCharsets.UTF_8);
+            private int offset;
+
+            @Override
+            public int read() throws IOException
+            {
+                if (failAfterPrefix && offset > 0)
+                {
+                    throw new IOException("failed after numeric prefix");
+                }
+                return offset < value.length ? value[offset++] : -1;
+            }
+
+            @Override
+            public int read(byte[] data, int start, int length) throws IOException
+            {
+                if (length == 0)
+                {
+                    return 0;
+                }
+                int next = read();
+                if (next < 0)
+                {
+                    return -1;
+                }
+                data[start] = (byte) next;
+                return 1;
+            }
+        };
+        try (MockedStatic<Files> files = mockQueueReads(queue))
+        {
+            files.when(() -> Files.newInputStream(queue.resolve(PHY_BLK_SIZE))).thenReturn(chunks);
+            return readBlockSizes(queue);
+        }
     }
 }
