@@ -167,20 +167,18 @@ public class LvmProviderBlockDeviceInfoTest extends GenericDbBase
         expect(lvCreateThinProbeCommand(lvmConfig), "");
         expect(lvRemoveThinProbeCommand(lvmConfig), "");
 
-        // The file is not a block device: without the mock it is not found in sysfs, and the probe is repeated and
+        // The file is not a block device: without the mock its measurement fails, and the probe is repeated and
         // finally given up without publishing anything, while the expected commands are still called.
         try (MockedStatic<BlockSizeInfo> blockSizeInfo = Mockito.mockStatic(BlockSizeInfo.class))
         {
-            blockSizeInfo.when(() -> BlockSizeInfo.getQueueDir(probeDevice))
-                .thenReturn(probeDevice.resolveSibling("queue"));
-            blockSizeInfo.when(() -> BlockSizeInfo.getPhysicalBlockSize(probeDevice)).thenReturn(PROBE_PHY_BLK_SIZE);
-            blockSizeInfo.when(() -> BlockSizeInfo.getOptimalIoSize(probeDevice)).thenReturn(PROBE_OPT_IO_SIZE);
-            blockSizeInfo.when(() -> BlockSizeInfo.getDiscardGranularity(probeDevice)).thenReturn(PROBE_DISC_GRAN);
+            blockSizeInfo.when(() -> BlockSizeInfo.readBlockSizes(probeDevice))
+                .thenReturn(new BlockSizeInfo.BlockSizes(PROBE_PHY_BLK_SIZE, PROBE_OPT_IO_SIZE, PROBE_DISC_GRAN));
 
             lvmThinProvider.updateBlockDeviceInfo(storPool, propsChange);
 
-            // looked up exactly once, i.e. the first probe volume was sufficient
-            blockSizeInfo.verify(() -> BlockSizeInfo.getQueueDir(probeDevice));
+            // measured exactly once, i.e. the first probe volume was sufficient
+            blockSizeInfo.verify(() -> BlockSizeInfo.readBlockSizes(probeDevice));
+            blockSizeInfo.verifyNoMoreInteractions();
         }
 
         assertThat(extCmd.getUncalledCommands()).isEmpty();
