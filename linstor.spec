@@ -19,7 +19,14 @@ URL: https://github.com/LINBIT/linstor-server
 Source0: http://pkg.linbit.com/downloads/linstor/linstor-server-%{FILE_VERSION}.tar.gz
 
 BuildRequires: java-21-openjdk-headless java-21-openjdk-devel python3
-%define GRADLE_JAVA_HOME -PjavaHome=%{_jvmdir}/jre-21-openjdk
+# SUSE defines _jvmdir as %%{_libdir}/jvm, but newer rpm versions (SLES 16) expand %%{_libdir} to /usr/lib in
+# noarch builds, while the JVMs are installed in /usr/lib64/jvm.
+%if 0%{?suse_version}
+%define JRE_HOME /usr/lib64/jvm/jre-21-openjdk
+%else
+%define JRE_HOME %{_jvmdir}/jre-21-openjdk
+%endif
+%define GRADLE_JAVA_HOME -PjavaHome=%{JRE_HOME}
 
 %description
 TODO.
@@ -30,6 +37,8 @@ TODO.
 
 
 %build
+# JRE_HOME is written into the start scripts, a wrong path would only show up when the services are started
+if [ ! -x "%{JRE_HOME}/bin/java" ]; then echo "No java found in %{JRE_HOME}" >&2; exit 1; fi
 rm -rf ./build/install
 gradle %{GRADLE_TASKS} %{GRADLE_FLAGS} %{?GRADLE_JAVA_HOME}
 for p in server satellite controller jclcrypto; do echo "%{LS_PREFIX}/.$p" >> "%{_builddir}/%{NAME_VERS}/$p/jar.deps"; done

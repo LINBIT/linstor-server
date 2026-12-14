@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Only enable RESIZE flag on an inactive shared resource if all shared resources are inactive
 - Controller: A clone with new volume sizes now waits until its DRBD resources are connected before it resizes them;
   resizing earlier could leave them unable to connect, with the clone never completing
+- RPM: Start scripts of the SLES/openSUSE 16 packages now use the JRE in `/usr/lib64/jvm`, the services failed to start
 
 ## [1.36.0-beta.1] - 2026-11-16
 
