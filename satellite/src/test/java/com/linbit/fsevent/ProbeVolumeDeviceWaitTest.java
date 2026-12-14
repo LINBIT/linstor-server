@@ -50,7 +50,6 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.mockingDetails;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 public class ProbeVolumeDeviceWaitTest
@@ -114,14 +113,11 @@ public class ProbeVolumeDeviceWaitTest
     private MockedStatic<BlockSizeInfo> mockBlockSizes()
     {
         MockedStatic<BlockSizeInfo> mocked = mockStatic(BlockSizeInfo.class);
-        mocked.when(() -> BlockSizeInfo.getQueueDir(device)).thenReturn(device.resolveSibling("queue"));
-        mocked.when(() -> BlockSizeInfo.getPhysicalBlockSize(device)).thenAnswer(invocation ->
+        mocked.when(() -> BlockSizeInfo.readBlockSizes(device)).thenAnswer(invocation ->
         {
             assertTrue("Probe must still exist while its properties are read", Files.exists(link));
-            return 4096L;
+            return new BlockSizeInfo.BlockSizes(4096L, 33554432L, 16384L);
         });
-        mocked.when(() -> BlockSizeInfo.getOptimalIoSize(device)).thenReturn(33554432L);
-        mocked.when(() -> BlockSizeInfo.getDiscardGranularity(device)).thenReturn(16384L);
         return mocked;
     }
 
@@ -227,14 +223,41 @@ public class ProbeVolumeDeviceWaitTest
     {
         // e.g. LVM's own /dev/mapper node in a container without udev, whose name is not a kernel device name
         Path unknownDevice = directory.newFile("vg-lv").toPath();
-        blockSizes.when(() -> BlockSizeInfo.getQueueDir(unknownDevice)).thenThrow(new IOException("not in sysfs"));
+        blockSizes.when(() -> BlockSizeInfo.readBlockSizes(unknownDevice)).thenThrow(new IOException("not in sysfs"));
         Files.createSymbolicLink(link, device);
         doReturn(List.of(volume(unknownDevice), volume(link))).when(pool).getVolumes();
         assertPublished(probe());
-        blockSizes.verify(() -> BlockSizeInfo.getPhysicalBlockSize(unknownDevice), never());
-        blockSizes.verify(() -> BlockSizeInfo.getOptimalIoSize(unknownDevice), never());
-        blockSizes.verify(() -> BlockSizeInfo.getDiscardGranularity(unknownDevice), never());
+        blockSizes.verify(() -> BlockSizeInfo.readBlockSizes(unknownDevice));
+        blockSizes.verify(() -> BlockSizeInfo.readBlockSizes(device));
+        blockSizes.verifyNoMoreInteractions();
         assertEquals(0, provider.createCalls);
+        assertEquals(0, provider.deleteCalls);
+    }
+
+    @Test
+    public void failedMeasurementDoesNotPublishPartialProperties() throws Exception
+    {
+        blockSizes.when(() -> BlockSizeInfo.readBlockSizes(device))
+            .thenThrow(new IOException("device disappeared during measurement"));
+        assertTrue(probe().isEmpty());
+        assertCleaned(3);
+        assertEquals(1, warningCount());
+    }
+
+    @Test
+    public void unresolvedDevicesDoNotReplaceExistingProperties() throws Exception
+    {
+        String namespace = StorageConstants.NAMESPACE_INTERNAL + '/';
+        Props existingProps = mock(Props.class);
+        when(pool.getProps()).thenReturn(existingProps);
+        when(existingProps.getProp(namespace + StorageConstants.BLK_DEV_MIN_IO_SIZE)).thenReturn("4096");
+        when(existingProps.getProp(namespace + StorageConstants.BLK_DEV_OPT_IO_SIZE)).thenReturn("65536");
+        when(existingProps.getProp(namespace + StorageConstants.BLK_DEV_DISC_GRAN)).thenReturn("65536");
+        doReturn(List.of(volume(device))).when(pool).getVolumes();
+        blockSizes.when(() -> BlockSizeInfo.readBlockSizes(device)).thenThrow(new IOException("device disappeared"));
+        provider.failCreateTimes = Integer.MAX_VALUE;
+        assertTrue(probe().isEmpty());
+        assertEquals(1, provider.createCalls);
         assertEquals(0, provider.deleteCalls);
     }
 
@@ -343,7 +366,7 @@ public class ProbeVolumeDeviceWaitTest
     @Test
     public void interruptedProbeStopsWithoutRetryDelay() throws Exception
     {
-        blockSizes.when(() -> BlockSizeInfo.getPhysicalBlockSize(device)).thenAnswer(invocation ->
+        blockSizes.when(() -> BlockSizeInfo.readBlockSizes(device)).thenAnswer(invocation ->
         {
             Thread.currentThread().interrupt();
             throw new IOException("probe read failed");

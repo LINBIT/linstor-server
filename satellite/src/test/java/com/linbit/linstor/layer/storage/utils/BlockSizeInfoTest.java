@@ -1,6 +1,8 @@
 package com.linbit.linstor.layer.storage.utils;
 
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +17,7 @@ import org.mockito.MockedStatic;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mockStatic;
 
 /**
@@ -28,6 +31,7 @@ public class BlockSizeInfoTest
     private static final String DISC_GRAN = "discard_granularity";
     private static final String PHY_BLK_SIZE = "physical_block_size";
     private static final String LOG_BLK_SIZE = "logical_block_size";
+    private static final String OPT_IO_SIZE = "optimal_io_size";
     private static final long DFLT = 7;
 
     @Rule
@@ -51,6 +55,7 @@ public class BlockSizeInfoTest
         writeFile(vdc.resolve("queue/" + DISC_GRAN), "512\n");
         writeFile(vdc.resolve("queue/" + PHY_BLK_SIZE), "4096\n");
         writeFile(vdc.resolve("queue/" + LOG_BLK_SIZE), "512\n");
+        writeFile(vdc.resolve("queue/" + OPT_IO_SIZE), "32768\n");
         writeFile(vdc.resolve("vdc1/partition"), "1\n");
         addBlockDevice("vdc", vdc);
         addBlockDevice("vdc1", vdc.resolve("vdc1"));
@@ -71,6 +76,7 @@ public class BlockSizeInfoTest
         Path dm5 = devices.resolve("virtual/block/dm-5");
         writeFile(dm5.resolve("queue/" + PHY_BLK_SIZE), "4096\n");
         writeFile(dm5.resolve("queue/" + DISC_GRAN), "65536\n");
+        writeFile(dm5.resolve("queue/" + OPT_IO_SIZE), "0\n");
         Files.createSymbolicLink(sysDevBlock.resolve("252:5"), sysDevBlock.relativize(dm5));
         Files.createDirectories(devDir.resolve("mapper"));
         Path mapperNode = Files.createFile(devDir.resolve("mapper/vg-lv5"));
@@ -222,6 +228,116 @@ public class BlockSizeInfoTest
     public void queueDirOfDeviceWithoutQueueThrows()
     {
         assertThrows(IOException.class, () -> getQueueDir("holder"));
+    }
+
+    @Test
+    public void completeMeasurementUsesResolvedQueue() throws IOException
+    {
+        BlockSizeInfo.BlockSizes diskSizes = new BlockSizeInfo.BlockSizes(4096, 32768, 512);
+        assertEquals(diskSizes, BlockSizeInfo.readBlockSizesFromQueue(getQueueDir("vdc")));
+        assertEquals(diskSizes, BlockSizeInfo.readBlockSizesFromQueue(getQueueDir("vdc1")));
+        assertEquals(new BlockSizeInfo.BlockSizes(4096, 0, 65536),
+            BlockSizeInfo.readBlockSizesFromQueue(getQueueDir("vg/lv5")));
+    }
+
+    @Test
+    public void zeroRecommendationsAreMeasuredValues() throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        writeFile(queue.resolve(OPT_IO_SIZE), "0\n");
+        writeFile(queue.resolve(DISC_GRAN), "0\n");
+        assertEquals(new BlockSizeInfo.BlockSizes(4096, 0, 0), BlockSizeInfo.readBlockSizesFromQueue(queue));
+    }
+
+    @Test
+    public void missingQueueLimitRejectsMeasurement() throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        Files.delete(queue.resolve(OPT_IO_SIZE));
+        assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+    }
+
+    @Test
+    public void anyReadFailureRejectsMeasurement() throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        for (String attribute : new String[] {PHY_BLK_SIZE, OPT_IO_SIZE, DISC_GRAN})
+        {
+            try (MockedStatic<Files> files = mockQueueReads(queue))
+            {
+                files.when(() -> Files.newInputStream(queue.resolve(attribute)))
+                    .thenThrow(new IOException("read failed"));
+                IOException failure = assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+                assertEquals("read failed", failure.getMessage());
+            }
+        }
+    }
+
+    @Test
+    public void invalidQueueLimitRejectsMeasurement() throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        for (String value : new String[] {"", "not-a-number\n"})
+        {
+            writeFile(queue.resolve(PHY_BLK_SIZE), value);
+            assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+            assertEquals(DFLT, getSize("vdc", PHY_BLK_SIZE));
+        }
+    }
+
+    @Test
+    public void queueDisappearsBeforeFirstRead() throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        deleteQueue(queue);
+        assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+    }
+
+    @Test
+    public void queueDisappearsAfterPhysicalRead() throws IOException
+    {
+        assertQueueDisappearsDuringRead(PHY_BLK_SIZE);
+    }
+
+    @Test
+    public void queueDisappearsAfterOptimalRead() throws IOException
+    {
+        assertQueueDisappearsDuringRead(OPT_IO_SIZE);
+    }
+
+    private void assertQueueDisappearsDuringRead(String attribute) throws IOException
+    {
+        Path queue = getQueueDir("vdc");
+        try (MockedStatic<Files> files = mockQueueReads(queue))
+        {
+            files.when(() -> Files.newInputStream(queue.resolve(attribute))).thenAnswer(invocation ->
+            {
+                InputStream stream = new FileInputStream(queue.resolve(attribute).toFile());
+                deleteQueue(queue);
+                return stream;
+            });
+            assertThrows(IOException.class, () -> BlockSizeInfo.readBlockSizesFromQueue(queue));
+        }
+    }
+
+    private void deleteQueue(Path queue) throws IOException
+    {
+        assertTrue(queue.resolve(PHY_BLK_SIZE).toFile().delete());
+        assertTrue(queue.resolve(LOG_BLK_SIZE).toFile().delete());
+        assertTrue(queue.resolve(OPT_IO_SIZE).toFile().delete());
+        assertTrue(queue.resolve(DISC_GRAN).toFile().delete());
+        assertTrue(queue.toFile().delete());
+    }
+
+    private MockedStatic<Files> mockQueueReads(Path queue)
+    {
+        MockedStatic<Files> files = mockStatic(Files.class);
+        for (String attribute : new String[] {PHY_BLK_SIZE, OPT_IO_SIZE, DISC_GRAN})
+        {
+            files.when(() -> Files.newInputStream(queue.resolve(attribute)))
+                .thenAnswer(invocation -> new FileInputStream(queue.resolve(attribute).toFile()));
+        }
+        return files;
     }
 
     @Test

@@ -17,8 +17,8 @@ import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_LOG_BLK_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_OPT_IO_SIZE;
 import static com.linbit.linstor.layer.storage.BlockSizeConsts.MIN_PHY_IO_SIZE;
 
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -102,6 +102,31 @@ public class BlockSizeInfo
     public static long getDiscardGranularity(final Path storageObjRef)
     {
         return getSize(storageObjRef, QUEUE_DISC_GRAN, DFLT_DISC_GRAN, MIN_DISC_GRAN, MAX_DISC_GRAN);
+    }
+
+    /**
+     * Reads all queue limits from one resolved sysfs directory before returning a measurement.
+     * Unlike the individual getters, this never substitutes defaults for unreadable or malformed values.
+     * A zero optimal I/O size or discard granularity is a valid measured value.
+     *
+     * @throws IOException if the device cannot be resolved or any queue limit cannot be read
+     */
+    public static BlockSizes readBlockSizes(final Path storageObjRef) throws IOException
+    {
+        return readBlockSizesFromQueue(getQueueDir(storageObjRef));
+    }
+
+    static BlockSizes readBlockSizesFromQueue(final Path queueDirRef) throws IOException
+    {
+        return new BlockSizes(
+            readSize(queueDirRef.resolve(QUEUE_PHY_BLK_SIZE), MIN_PHY_IO_SIZE, MAX_PHY_IO_SIZE),
+            readSize(queueDirRef.resolve(QUEUE_OPT_IO_SIZE), MIN_OPT_IO_SIZE, MAX_OPT_IO_SIZE),
+            readSize(queueDirRef.resolve(QUEUE_DISC_GRAN), MIN_DISC_GRAN, MAX_DISC_GRAN)
+        );
+    }
+
+    public record BlockSizes(long physicalBlockSize, long optimalIoSize, long discardGranularity)
+    {
     }
 
     /**
@@ -204,29 +229,30 @@ public class BlockSizeInfo
             final Path infoSource = findQueueDir(sysClassBlockRef, sysDevBlockRef, devNumberResolverRef, blockDevice)
                 .resolve(queueIdRef);
 
-            final byte[] data = new byte[DFLT_BUF_SIZE_FOR_NUMBERS];
-            try (FileInputStream fileIn = new FileInputStream(infoSource.toString()))
-            {
-                final int readCount = fileIn.read(data);
-                if (readCount > 0)
-                {
-                    String numberStr = new String(data, 0, readCount, StandardCharsets.UTF_8);
-                    numberStr = numberStr.trim();
-                    try
-                    {
-                        final long unboundedSize = Long.parseLong(numberStr);
-                        ret = MathUtils.bounds(minValRef, unboundedSize, maxValRef);
-                    }
-                    catch (NumberFormatException ignored)
-                    {
-                    }
-                }
-            }
+            ret = readSize(infoSource, minValRef, maxValRef);
         }
         catch (IOException ignored)
         {
         }
         return ret;
+    }
+
+    private static long readSize(final Path infoSourceRef, final long minValRef, final long maxValRef)
+        throws IOException
+    {
+        try (InputStream fileIn = Files.newInputStream(infoSourceRef))
+        {
+            final byte[] data = fileIn.readNBytes(DFLT_BUF_SIZE_FOR_NUMBERS);
+            final String numberStr = new String(data, StandardCharsets.UTF_8).trim();
+            try
+            {
+                return MathUtils.bounds(minValRef, Long.parseLong(numberStr), maxValRef);
+            }
+            catch (NumberFormatException exc)
+            {
+                throw new IOException("Invalid block device queue limit: " + infoSourceRef, exc);
+            }
+        }
     }
 
     /**

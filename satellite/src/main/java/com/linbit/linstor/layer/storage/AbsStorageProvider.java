@@ -2033,32 +2033,28 @@ public abstract class AbsStorageProvider<
                 "updateBlockDeviceInfo: Block device path is \"%s\"",
                 blockDevicePath.toString()
             );
-            // Throws if the device cannot be found in sysfs: every value read below would then be a default that
-            // must not replace the storage pool's properties. The caller tries the next device instead.
-            final Path queueDir = BlockSizeInfo.getQueueDir(blockDevicePath);
-            errorReporter.logDebug(
-                "updateBlockDeviceInfo: Queue directory is \"%s\"",
-                queueDir.toString()
-            );
+            // Read every limit before queuing changes. A device disappearing during any read must not publish
+            // defaults or a partial measurement; IOException lets the caller try the next device instead.
+            final BlockSizeInfo.BlockSizes sizes = BlockSizeInfo.readBlockSizes(blockDevicePath);
 
             updatePropIfNeeded(
                 propsChange,
                 storPoolObj,
                 StorageConstants.NAMESPACE_INTERNAL + '/' + StorageConstants.BLK_DEV_MIN_IO_SIZE,
-                Long.toString(BlockSizeInfo.getPhysicalBlockSize(blockDevicePath))
+                Long.toString(sizes.physicalBlockSize())
             );
             updatePropIfNeeded(
                 propsChange,
                 storPoolObj,
                 StorageConstants.NAMESPACE_INTERNAL + '/' + StorageConstants.BLK_DEV_OPT_IO_SIZE,
-                Long.toString(BlockSizeInfo.getOptimalIoSize(blockDevicePath))
+                Long.toString(sizes.optimalIoSize())
             );
 
             updatePropIfNeeded(
                 propsChange,
                 storPoolObj,
                 StorageConstants.NAMESPACE_INTERNAL + '/' + StorageConstants.BLK_DEV_DISC_GRAN,
-                Long.toString(BlockSizeInfo.getDiscardGranularity(blockDevicePath))
+                Long.toString(sizes.discardGranularity())
             );
 
         }
