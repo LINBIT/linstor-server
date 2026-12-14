@@ -50,6 +50,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 public class ProbeVolumeDeviceWaitTest
@@ -230,6 +231,9 @@ public class ProbeVolumeDeviceWaitTest
         Files.createSymbolicLink(link, device);
         doReturn(List.of(volume(unknownDevice), volume(link))).when(pool).getVolumes();
         assertPublished(probe());
+        blockSizes.verify(() -> BlockSizeInfo.getPhysicalBlockSize(unknownDevice), never());
+        blockSizes.verify(() -> BlockSizeInfo.getOptimalIoSize(unknownDevice), never());
+        blockSizes.verify(() -> BlockSizeInfo.getDiscardGranularity(unknownDevice), never());
         assertEquals(0, provider.createCalls);
         assertEquals(0, provider.deleteCalls);
     }
