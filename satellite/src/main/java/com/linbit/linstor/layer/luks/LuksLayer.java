@@ -242,7 +242,9 @@ public class LuksLayer implements DeviceLayer
             else
             {
                 // shrink if necessary
-                if (((Volume) vlmData.getVolume()).getFlags().isSet(Volume.Flags.RESIZE))
+                Volume vlm = (Volume) vlmData.getVolume();
+                if (vlm.getFlags().isSet(Volume.Flags.RESIZE) &&
+                    vlm.getVolumeDefinition().getFlags().isSet(VolumeDefinition.Flags.RESIZE_SHRINK))
                 {
                     String identifier = getIdentifier(vlmData);
 

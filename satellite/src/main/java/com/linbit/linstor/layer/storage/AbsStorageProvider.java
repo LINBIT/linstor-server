@@ -402,8 +402,9 @@ public abstract class AbsStorageProvider<
                         Size sizeState = vlmData.getSizeState();
                         Volume volume = (Volume) vlmData.getVolume();
                         boolean isResizeFlagSet = volume.getFlags().isSet(Volume.Flags.RESIZE);
-                        boolean needsResize = sizeState.equals(VlmProviderObject.Size.TOO_LARGE) ||
-                            sizeState.equals(VlmProviderObject.Size.TOO_SMALL);
+                        boolean needsResize = sizeState.equals(VlmProviderObject.Size.TOO_LARGE) &&
+                            volume.getVolumeDefinition().getFlags().isSet(VolumeDefinition.Flags.RESIZE_SHRINK);
+                        needsResize |= sizeState.equals(VlmProviderObject.Size.TOO_SMALL);
                         if (isResizeFlagSet && needsResize)
                         {
                             errorReporter.logTrace(

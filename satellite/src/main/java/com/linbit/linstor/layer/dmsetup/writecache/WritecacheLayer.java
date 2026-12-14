@@ -220,7 +220,8 @@ public class WritecacheLayer implements DeviceLayer
         );
         for (WritecacheVlmData<Resource> vlmData : rscData.getVlmLayerObjects().values())
         {
-            StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+            Volume vlm = (Volume) vlmData.getVolume();
+            StateFlags<Volume.Flags> vlmFlags = vlm.getFlags();
             boolean shouldVlmExist = vlmFlags.isUnset(
                 Volume.Flags.DELETE,
                 Volume.Flags.CLONING
@@ -249,7 +250,9 @@ public class WritecacheLayer implements DeviceLayer
                     );
                 }
             }
-            else if (vlmFlags.isSet(Volume.Flags.RESIZE) && vlmData.exists())
+            else if (vlmFlags.isSet(Volume.Flags.RESIZE) &&
+                vlm.getVolumeDefinition().getFlags().isSet(VolumeDefinition.Flags.RESIZE_SHRINK) &&
+                vlmData.exists())
             {
                 LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
                 if (vlmData.getSizeState().equals(VlmProviderObject.Size.TOO_LARGE))
@@ -281,7 +284,8 @@ public class WritecacheLayer implements DeviceLayer
         {
             for (WritecacheVlmData<Resource> vlmData : rscData.getVlmLayerObjects().values())
             {
-                boolean shouldVlmExist = ((Volume) vlmData.getVolume()).getFlags().isUnset(
+                StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+                boolean shouldVlmExist = vlmFlags.isUnset(
                     Volume.Flags.DELETE,
                     Volume.Flags.CLONING
                 ) && vlmData.getVolume().getVolumeDefinition().getFlags().isUnset(
@@ -291,7 +295,6 @@ public class WritecacheLayer implements DeviceLayer
                 {
                     if (vlmData.exists())
                     {
-                        StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
                         if (vlmFlags.isSet(Volume.Flags.RESIZE))
                         {
                             LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);

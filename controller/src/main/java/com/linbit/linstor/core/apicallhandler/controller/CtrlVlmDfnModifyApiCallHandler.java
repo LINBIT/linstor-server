@@ -958,7 +958,9 @@ public class CtrlVlmDfnModifyApiCallHandler implements CtrlSatelliteConnectionLi
     {
         try
         {
-            vlmDfn.getFlags().disableFlags(VolumeDefinition.Flags.RESIZE);
+            // remove both bits so the next time we set only RESIZE, checking for RESIZE_SHRINK should still
+            // return false
+            vlmDfn.getFlags().disableFlags(VolumeDefinition.Flags.RESIZE_SHRINK);
         }
         catch (DatabaseException sqlExc)
         {

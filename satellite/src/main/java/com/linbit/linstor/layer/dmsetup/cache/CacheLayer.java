@@ -387,7 +387,8 @@ public class CacheLayer implements DeviceLayer
         );
         for (CacheVlmData<Resource> vlmData : rscData.getVlmLayerObjects().values())
         {
-            StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+            Volume vlm = (Volume) vlmData.getVolume();
+            StateFlags<Volume.Flags> vlmFlags = vlm.getFlags();
             boolean shouldVlmExist = vlmFlags.isUnset(
                 Volume.Flags.DELETE,
                 Volume.Flags.CLONING
@@ -416,7 +417,9 @@ public class CacheLayer implements DeviceLayer
                     );
                 }
             }
-            else if (vlmFlags.isSet(Volume.Flags.RESIZE) && vlmData.exists())
+            else if (vlmFlags.isSet(Volume.Flags.RESIZE) &&
+                vlm.getVolumeDefinition().getFlags().isSet(VolumeDefinition.Flags.RESIZE_SHRINK) &&
+                vlmData.exists())
             {
                 LayerVlmSizeUtils.updateUsableSizeAndSizeState(extCmdFactory, vlmData);
                 if (vlmData.getSizeState().equals(VlmProviderObject.Size.TOO_LARGE))
