@@ -11,9 +11,11 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.mockito.MockedStatic;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * Tests the sysfs lookup of {@link BlockSizeInfo} against a fake sysfs tree, mimicking the kernel's layout:
@@ -220,6 +222,38 @@ public class BlockSizeInfoTest
     public void queueDirOfDeviceWithoutQueueThrows()
     {
         assertThrows(IOException.class, () -> getQueueDir("holder"));
+    }
+
+    @Test
+    public void devNumberOfBlockDevice() throws IOException
+    {
+        // Linux makedev(252, 5).
+        assertDevNumber(0xFC05L, "252:5");
+    }
+
+    @Test
+    public void devNumberWithExtendedMinorBits() throws IOException
+    {
+        // Linux makedev(8, 74565), with both low and extended minor bits set.
+        assertDevNumber(0x1230_0845L, "8:74565");
+    }
+
+    @Test
+    public void devNumberWithExtendedMajorBits() throws IOException
+    {
+        // Linux makedev(74565, 7), with both low and extended major bits set.
+        assertDevNumber(0x0001_2000_0003_4507L, "74565:7");
+    }
+
+    private void assertDevNumber(long rdev, String expected) throws IOException
+    {
+        Path device = devDir.resolve("block-device");
+        try (MockedStatic<Files> files = mockStatic(Files.class))
+        {
+            files.when(() -> Files.readAttributes(device, "unix:mode,rdev"))
+                .thenReturn(Map.of("mode", 0060660, "rdev", rdev));
+            assertEquals(expected, BlockSizeInfo.getDevNumber(device));
+        }
     }
 
     @Test
