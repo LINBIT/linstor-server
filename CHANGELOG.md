@@ -107,6 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed resize for LuksLayer, CacheLayer and WritecacheLayer
 - Resize is now also performed for inactive resources
 - Only enable RESIZE flag on an inactive shared resource if all shared resources are inactive
+- Controller: A clone with new volume sizes now waits until its DRBD resources are connected before it resizes them;
+  resizing earlier could leave them unable to connect, with the clone never completing
 
 ## [1.36.0-beta.1] - 2026-11-16
 

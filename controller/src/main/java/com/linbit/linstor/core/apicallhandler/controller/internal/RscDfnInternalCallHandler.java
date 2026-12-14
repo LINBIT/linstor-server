@@ -35,6 +35,7 @@ import static com.linbit.linstor.core.apicallhandler.controller.internal.CtrlSat
 import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
@@ -45,6 +46,12 @@ import reactor.core.publisher.Flux;
 
 public class RscDfnInternalCallHandler
 {
+    /**
+     * How long the resources of a clone may take to connect before its volumes are resized. They usually connect
+     * within a second, but DRBD can need several seconds when the connects of three or more nodes collide.
+     */
+    private static final Duration RESIZE_CONNECT_TIMEOUT = Duration.ofSeconds(60);
+
     private final ErrorReporter errorReporter;
     private final CtrlTransactionHelper ctrlTransactionHelper;
     private final CtrlApiDataLoader ctrlApiDataLoader;
@@ -287,6 +294,11 @@ public class RscDfnInternalCallHandler
      * pending-resize props at clone start). Runs after the clone replicas were brought up but before an
      * optional BalanceAfterClone placement, so the resize only involves the (UpToDate by construction)
      * original clone replicas and the balance replica syncs at the final size.
+     * <p>
+     * The clone replicas were brought up just before and DRBD still connects them, so the resize first waits
+     * until they are connected, see {@link CtrlRscCrtApiHelper#waitDrbdResourcesConnected}. The clone fails if
+     * they do not connect.
+     * </p>
      */
     private Flux<ApiCallRc> resizeAfterClone(ResourceName rscName)
     {
@@ -303,7 +315,8 @@ public class RscDfnInternalCallHandler
     private Flux<ApiCallRc> resizeAfterCloneInTransaction(ResourceName rscName)
     {
         ResourceDefinition rscDfn = ctrlApiDataLoader.loadRscDfn(rscName);
-        Flux<ApiCallRc> flux = Flux.empty();
+        Flux<ApiCallRc> resizeFlux = Flux.empty();
+        boolean resize = false;
         try
         {
             Iterator<VolumeDefinition> itVlmDfn = rscDfn.iterateVolumeDfn();
@@ -315,9 +328,10 @@ public class RscDfnInternalCallHandler
                 // the size check makes re-running this step idempotent (e.g. satellite re-notify)
                 if (pendingSizeStr != null && Long.parseLong(pendingSizeStr) > vlmDfn.getVolumeSize())
                 {
+                    resize = true;
                     // sequential per volume: the resize state machine updates satellites rscDfn-wide,
                     // concurrent per-volume resizes would interleave the RESIZE/DRBD_RESIZE stages
-                    flux = flux.concatWith(
+                    resizeFlux = resizeFlux.concatWith(
                         ctrlVlmDfnModifyApiCallHandler.resizeVlmDfn(
                             rscDfn.getName(),
                             vlmDfn.getVolumeNumber(),
@@ -332,7 +346,9 @@ public class RscDfnInternalCallHandler
         {
             throw new ImplementationError(exc);
         }
-        return flux;
+        return resize ?
+            ctrlRscCrtHelper.waitDrbdResourcesConnected(rscDfn, RESIZE_CONNECT_TIMEOUT).concatWith(resizeFlux) :
+            resizeFlux;
     }
 
     public Flux<ApiCallRc> disableCloningFlagInTransaction(ResourceDefinition rscDfn)

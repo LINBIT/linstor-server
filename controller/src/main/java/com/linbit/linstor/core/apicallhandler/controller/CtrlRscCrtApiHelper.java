@@ -48,6 +48,7 @@ import com.linbit.linstor.event.EventStreamClosedException;
 import com.linbit.linstor.event.EventStreamTimeoutException;
 import com.linbit.linstor.event.EventWaiter;
 import com.linbit.linstor.event.ObjectIdentifier;
+import com.linbit.linstor.event.common.ResourceState;
 import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.layer.LayerPayload;
 import com.linbit.linstor.layer.LayerPayload.DrbdRscPayload;
@@ -92,6 +93,7 @@ import jakarta.inject.Singleton;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -101,6 +103,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.reactivestreams.Publisher;
@@ -1251,19 +1254,122 @@ public class CtrlRscCrtApiHelper
      */
     public Mono<ApiCallRc> waitMigrationTargetConnected(Resource rsc, Resource srcRsc, Duration timeout)
     {
-        ResourceName rscName = rsc.getResourceDefinition().getName();
-        NodeName nodeName = rsc.getNode().getName();
         Map<Resource, Integer> expectedPeerNodeIds = getMigrationTargetExpectedPeers(srcRsc, rsc);
-        String expectedPeerNames = expectedPeerNodeIds.keySet().stream()
-            .map(peerRsc -> "'" + peerRsc.getNode().getName().displayValue + "'")
+        Collection<Integer> expectedNodeIds = new ArrayList<>(expectedPeerNodeIds.values());
+        return waitRscState(
+            rsc,
+            rscState -> rscState.isReady(expectedNodeIds),
+            timeout,
+            String.format(
+                "Resource '%s' on node '%s' is not connected to the migration source and its diskful " +
+                    "peers after %d seconds. Expected peers: %s",
+                rsc.getResourceDefinition().getName(),
+                rsc.getNode().getName(),
+                timeout.toSeconds(),
+                getQuotedNodeNames(expectedPeerNodeIds.keySet())
+            )
+        );
+    }
+
+    /**
+     * Waits until the DRBD resources of the given resource definition finished connecting to each other: each of
+     * them has access to UpToDate data and is connected to all diskful peers, and the diskful ones are UpToDate
+     * themselves. Like {@link #waitResourcesReady}, but for all resources, whether their satellite is online or not,
+     * and every other outcome is an error.
+     * <p>
+     * For callers that must not continue while DRBD still connects. DRBD negotiates the device size while it
+     * connects, so growing the backing devices of resources that were just brought up has to wait for that: if they
+     * grow while the peers exchange their sizes, the peers can end up with different sizes and refuse to connect.
+     * </p>
+     * Has to be called with the resource definition locked. The returned Flux waits without holding a lock.
+     *
+     * @param timeout how long to wait for each resource
+     *
+     * @return nothing once all resources are connected, right away if the resource definition has no DRBD resources
+     *
+     * @throws ApiRcException with {@link ApiConsts#FAIL_NOT_CONNECTED}, emitted by the returned Flux, if a resource
+     *     is not connected within the timeout, its node reports no state for it, or its satellite disconnects or
+     *     closes the state stream while waiting
+     */
+    public Flux<ApiCallRc> waitDrbdResourcesConnected(ResourceDefinition rscDfn, Duration timeout)
+    {
+        Map<Resource, Integer> diskfulNodeIds = getDiskfulDrbdNodeIds(rscDfn, false);
+        // resources without a DRBD device and resources that are being deleted never connect
+        diskfulNodeIds.keySet().removeIf(rsc -> !isDrbdConnectExpected(rsc));
+
+        List<Mono<ApiCallRc>> waits = new ArrayList<>();
+        Iterator<Resource> rscIt = rscDfn.iterateResource();
+        while (rscIt.hasNext())
+        {
+            Resource rsc = rscIt.next();
+            if (containsDrbdLayerData(rsc) && isDrbdConnectExpected(rsc))
+            {
+                Map<Resource, Integer> expectedPeerNodeIds = new HashMap<>(diskfulNodeIds);
+                boolean diskful = expectedPeerNodeIds.remove(rsc) != null;
+                Collection<Integer> expectedNodeIds = new ArrayList<>(expectedPeerNodeIds.values());
+                waits.add(
+                    waitRscState(
+                        rsc,
+                        rscState -> rscState.isReady(expectedNodeIds) &&
+                            (!diskful || Boolean.TRUE.equals(rscState.getUpToDate())),
+                        timeout,
+                        String.format(
+                            "Resource '%s' on node '%s' is not %sconnected to its diskful peers after %d " +
+                                "seconds. Expected peers: %s",
+                            rscDfn.getName(),
+                            rsc.getNode().getName(),
+                            diskful ? "UpToDate and " : "",
+                            timeout.toSeconds(),
+                            getQuotedNodeNames(expectedPeerNodeIds.keySet())
+                        )
+                    )
+                );
+            }
+        }
+        return Flux.merge(waits);
+    }
+
+    private static boolean isDrbdConnectExpected(Resource rsc)
+    {
+        return DrbdLayerUtils.isAnyDrbdResourceExpected(rsc) &&
+            !rsc.getStateFlags().isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE);
+    }
+
+    private static String getQuotedNodeNames(Collection<Resource> resources)
+    {
+        String nodeNames = resources.stream()
+            .map(rsc -> "'" + rsc.getNode().getName().displayValue + "'")
             .sorted()
             .collect(Collectors.joining(", "));
+        return nodeNames.isEmpty() ? "none" : nodeNames;
+    }
+
+    /**
+     * Waits until the satellite reports a state of the given resource that the given predicate accepts.
+     *
+     * @param timeoutMsg the message of the error if no such state is reported within the timeout
+     *
+     * @return nothing once such a state is reported
+     *
+     * @throws ApiRcException with {@link ApiConsts#FAIL_NOT_CONNECTED}, emitted by the returned Mono, if no such
+     *     state is reported within the timeout, the node reports no state for the resource, or its satellite
+     *     disconnects or closes the state stream while waiting
+     */
+    private Mono<ApiCallRc> waitRscState(
+        Resource rsc,
+        Predicate<ResourceState> isExpectedState,
+        Duration timeout,
+        String timeoutMsg
+    )
+    {
+        ResourceName rscName = rsc.getResourceDefinition().getName();
+        NodeName nodeName = rsc.getNode().getName();
         return eventWaiter
             .waitForStream(resourceStateEvent.get(), ObjectIdentifier.resource(nodeName, rscName))
-            .skipUntil(rscState -> rscState.isReady(expectedPeerNodeIds.values()))
+            .skipUntil(isExpectedState)
             .timeout(timeout)
             .next()
-            // ready adds no message: the create path already reported the resource ready or not
+            // the expected state adds no message: the create path already reported the resource ready or not
             .flatMap(ignored -> Mono.<ApiCallRc>empty())
             .onErrorMap(
                 PeerNotConnectedException.class,
@@ -1287,19 +1393,7 @@ public class CtrlRscCrtApiHelper
                     )
                 )
             )
-            .onErrorMap(
-                TimeoutException.class,
-                ignored -> makeNotConnectedException(
-                    String.format(
-                        "Resource '%s' on node '%s' is not connected to the migration source and its diskful " +
-                            "peers after %d seconds. Expected peers: %s",
-                        rscName,
-                        nodeName,
-                        timeout.toSeconds(),
-                        expectedPeerNames.isEmpty() ? "none" : expectedPeerNames
-                    )
-                )
-            )
+            .onErrorMap(TimeoutException.class, ignored -> makeNotConnectedException(timeoutMsg))
             .onErrorMap(
                 EventStreamTimeoutException.class,
                 ignored -> makeNotConnectedException(

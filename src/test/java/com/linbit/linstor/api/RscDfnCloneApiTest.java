@@ -31,6 +31,9 @@ import com.linbit.linstor.core.objects.StorPoolDefinition;
 import com.linbit.linstor.core.objects.Volume;
 import com.linbit.linstor.core.objects.VolumeDefinition;
 import com.linbit.linstor.core.types.LsIpAddress;
+import com.linbit.linstor.event.ObjectIdentifier;
+import com.linbit.linstor.event.common.ResourceState;
+import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.satellitestate.SatelliteState;
 import com.linbit.linstor.satellitestate.SatelliteVolumeState;
@@ -44,6 +47,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Provider;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -52,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Before;
@@ -60,6 +65,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.test.scheduler.VirtualTimeScheduler;
 import reactor.util.context.Context;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -103,6 +109,8 @@ public class RscDfnCloneApiTest extends ApiTestBase
     private LockGuardFactory lockGuardFactory;
     @Inject
     private CtrlTransactionHelper ctrlTransactionHelper;
+    @Inject
+    private ResourceStateEvent resourceStateEvent;
 
     @Mock
     protected Peer mockSatelliteA;
@@ -703,15 +711,19 @@ public class RscDfnCloneApiTest extends ApiTestBase
     /** reports the clone result of volume 0 of the clone target as the given satellite */
     private void reportCloneUpdate(Peer satellite, boolean success)
     {
-        rscDfnInternalCallHandlerProvider.get().handleCloneUpdate(CLONE_RSC_NAME, 0, success)
+        cloneUpdate(satellite, success).blockLast();
+    }
+
+    private Flux<ApiCallRc> cloneUpdate(Peer satellite, boolean success)
+    {
+        return rscDfnInternalCallHandlerProvider.get().handleCloneUpdate(CLONE_RSC_NAME, 0, success)
             .contextWrite(
                 Context.of(
                     ApiModule.API_CALL_NAME, "TestApiCallName",
                     Peer.class, satellite,
                     ApiModule.API_CALL_ID, 1L
                 )
-            )
-            .blockLast();
+            );
     }
 
     @Test
@@ -1099,6 +1111,151 @@ public class RscDfnCloneApiTest extends ApiTestBase
                 InternalApiConsts.KEY_CLONE_PENDING_RESIZE, InternalApiConsts.NAMESPC_INTERNAL_CLONE
             )
         ).isNull();
+    }
+
+    /*
+     * the resize after the clone (volume sizes of the clone request)
+     */
+
+    /**
+     * Clones with twice the volume size and reports the clone of node A as finished, so that the report of node B
+     * is the last one, which brings up the clone target and resizes it.
+     */
+    private VolumeDefinition cloneWithVolumeSizeUntilLastCloneUpdate(CloneRscDfnCall cloneCall) throws Exception
+    {
+        evaluateTest(cloneCall.setVolumeSizes(2 * TEST_VLM_SIZE));
+        Mockito.when(mockSatelliteA.getNode()).thenReturn(testNodeA);
+        Mockito.when(mockSatelliteB.getNode()).thenReturn(testNodeB);
+        reportCloneUpdate(mockSatelliteA, true);
+
+        VolumeDefinition clonedVlmDfn = rscDfnMap.get(cloneRscName).getVolumeDfn(new VolumeNumber(0));
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(TEST_VLM_SIZE);
+        return clonedVlmDfn;
+    }
+
+    /** reports the DRBD state of the clone target on the given node, UpToDate and connected to all peers or to none */
+    private void reportCloneRscState(NodeName nodeName, boolean connected) throws Exception
+    {
+        Map<Integer, Boolean> peersConnected = new TreeMap<>();
+        for (int nodeId = 0; nodeId < 8; nodeId++)
+        {
+            peersConnected.put(nodeId, connected);
+        }
+        resourceStateEvent.get().triggerEvent(
+            ObjectIdentifier.resource(nodeName, cloneRscName),
+            new ResourceState(
+                true,
+                Collections.singletonMap(new VolumeNumber(0), peersConnected),
+                false,
+                true,
+                null,
+                null
+            )
+        );
+    }
+
+    private boolean isCloneFlagSet(ResourceDefinition.Flags flag) throws Exception
+    {
+        return rscDfnMap.get(cloneRscName).getFlags().isSet(flag);
+    }
+
+    @Test
+    public void cloneResizeWaitsUntilDrbdConnected() throws Exception
+    {
+        VolumeDefinition clonedVlmDfn = cloneWithVolumeSizeUntilLastCloneUpdate(
+            new CloneRscDfnCall(cloneSuccessRcs())
+        );
+
+        AtomicBoolean completed = new AtomicBoolean();
+        List<Throwable> errors = new ArrayList<>();
+        cloneUpdate(mockSatelliteB, true).subscribe(ignored -> { }, errors::add, () -> completed.set(true));
+
+        // DRBD is up on both nodes, but still connects: growing the backing devices now could make the peers
+        // disagree on the size
+        reportCloneRscState(testNodeAName, false);
+        reportCloneRscState(testNodeBName, false);
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(TEST_VLM_SIZE);
+
+        reportCloneRscState(testNodeAName, true);
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(TEST_VLM_SIZE);
+        assertThat(completed).isFalse();
+
+        reportCloneRscState(testNodeBName, true);
+        assertThat(errors).isEmpty();
+        assertThat(completed).isTrue();
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(2 * TEST_VLM_SIZE);
+        assertThat(clonedVlmDfn.getFlags().isSet(VolumeDefinition.Flags.RESIZE)).isFalse();
+        assertThat(
+            clonedVlmDfn.getProps().getProp(
+                InternalApiConsts.KEY_CLONE_PENDING_RESIZE, InternalApiConsts.NAMESPC_INTERNAL_CLONE
+            )
+        ).isNull();
+        assertThat(isCloneFlagSet(ResourceDefinition.Flags.CLONING)).isFalse();
+        assertThat(isCloneFlagSet(ResourceDefinition.Flags.FAILED)).isFalse();
+    }
+
+    @Test
+    public void cloneResizeOfAlreadyConnectedDrbd() throws Exception
+    {
+        VolumeDefinition clonedVlmDfn = cloneWithVolumeSizeUntilLastCloneUpdate(
+            new CloneRscDfnCall(cloneSuccessRcs())
+        );
+        // the satellites usually report the connected state before the controller starts to wait for it
+        reportCloneRscState(testNodeAName, true);
+        reportCloneRscState(testNodeBName, true);
+
+        AtomicBoolean completed = new AtomicBoolean();
+        List<Throwable> errors = new ArrayList<>();
+        cloneUpdate(mockSatelliteB, true).subscribe(ignored -> { }, errors::add, () -> completed.set(true));
+
+        assertThat(errors).isEmpty();
+        assertThat(completed).isTrue();
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(2 * TEST_VLM_SIZE);
+        assertThat(isCloneFlagSet(ResourceDefinition.Flags.FAILED)).isFalse();
+    }
+
+    @Test
+    public void cloneResizeFailsCloneIfDrbdDoesNotConnect() throws Exception
+    {
+        VolumeDefinition clonedVlmDfn = cloneWithVolumeSizeUntilLastCloneUpdate(
+            new CloneRscDfnCall(cloneSuccessRcs())
+        );
+
+        AtomicBoolean completed = new AtomicBoolean();
+        List<Throwable> errors = new ArrayList<>();
+        VirtualTimeScheduler virtualTime = VirtualTimeScheduler.getOrSet();
+        try
+        {
+            cloneUpdate(mockSatelliteB, true).subscribe(ignored -> { }, errors::add, () -> completed.set(true));
+            reportCloneRscState(testNodeAName, true);
+            reportCloneRscState(testNodeBName, false);
+            virtualTime.advanceTimeBy(Duration.ofMinutes(10));
+        }
+        finally
+        {
+            VirtualTimeScheduler.reset();
+        }
+
+        assertThat(errors).isEmpty();
+        assertThat(completed).isTrue();
+        // not resized, as the grow could leave the peers with different sizes
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(TEST_VLM_SIZE);
+        assertThat(isCloneFlagSet(ResourceDefinition.Flags.FAILED)).isTrue();
+    }
+
+    @Test
+    public void cloneResizeWithoutDrbdDoesNotWait() throws Exception
+    {
+        VolumeDefinition clonedVlmDfn = cloneWithVolumeSizeUntilLastCloneUpdate(
+            new CloneRscDfnCall(cloneSuccessRcs()).setLayerList("STORAGE")
+        );
+
+        // no DRBD resource that could report its state
+        reportCloneUpdate(mockSatelliteB, true);
+
+        assertThat(clonedVlmDfn.getVolumeSize()).isEqualTo(2 * TEST_VLM_SIZE);
+        assertThat(isCloneFlagSet(ResourceDefinition.Flags.CLONING)).isFalse();
+        assertThat(isCloneFlagSet(ResourceDefinition.Flags.FAILED)).isFalse();
     }
 
     private class CloneRscDfnCall extends AbsApiCallTester
