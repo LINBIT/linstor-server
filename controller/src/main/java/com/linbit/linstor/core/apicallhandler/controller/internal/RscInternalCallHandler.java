@@ -118,6 +118,7 @@ public class RscInternalCallHandler
         String rscNameStr
     )
     {
+        boolean closePeer = false;
         try (
             LockGuard lg = lockGuardFactory.create()
                 .read(LockObj.NODES_MAP, LockObj.RSC_DFN_MAP, LockObj.STOR_POOL_DFN_MAP)
@@ -158,14 +159,14 @@ public class RscInternalCallHandler
             }
             else
             {
-                errorReporter.reportError(
-                    new ImplementationError(
-                        "Satellite requested resource '" + rscNameStr + "' on node '" + nodeNameStr + "' " +
-                            "but that node does not exist.",
-                        null
-                    )
+                // not an error: the node can be deleted while an update for one of its resources is on its way
+                errorReporter.logWarning(
+                    "Satellite requested resource '%s' on node '%s' but that node does not exist. " +
+                        "Closing the connection.",
+                    rscNameStr,
+                    nodeNameStr
                 );
-                peer.get().closeConnection();
+                closePeer = true;
             }
         }
         catch (InvalidNameException invalidNameExc)
@@ -176,6 +177,13 @@ public class RscInternalCallHandler
                     invalidNameExc
                 )
             );
+        }
+        if (closePeer)
+        {
+            // must not be called with the RSC_DFN_MAP read lock held: closeConnection() runs
+            // EventProcessor.connectionClosed() in this thread, which takes the RSC_DFN_MAP write lock. A read lock
+            // cannot be upgraded, so the thread would wait for itself and block everyone else behind it.
+            peer.get().closeConnection();
         }
     }
 
