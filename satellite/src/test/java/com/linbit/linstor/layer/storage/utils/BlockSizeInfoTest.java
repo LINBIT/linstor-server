@@ -287,7 +287,7 @@ public class BlockSizeInfoTest
         Path queue = getQueueDir("vdc");
         for (String attribute : new String[] {PHY_BLK_SIZE, OPT_IO_SIZE, DISC_GRAN})
         {
-            try (MockedStatic<Files> files = mockQueueReads(queue))
+            try (MockedStatic<Files> files = mockQueueReads(queue, attribute))
             {
                 files.when(() -> Files.newInputStream(queue.resolve(attribute)))
                     .thenThrow(new IOException("read failed"));
@@ -332,7 +332,7 @@ public class BlockSizeInfoTest
     private void assertQueueDisappearsDuringRead(String attribute) throws IOException
     {
         Path queue = getQueueDir("vdc");
-        try (MockedStatic<Files> files = mockQueueReads(queue))
+        try (MockedStatic<Files> files = mockQueueReads(queue, attribute))
         {
             files.when(() -> Files.newInputStream(queue.resolve(attribute))).thenAnswer(invocation ->
             {
@@ -371,13 +371,17 @@ public class BlockSizeInfoTest
         assertTrue(queue.toFile().delete());
     }
 
-    private MockedStatic<Files> mockQueueReads(Path queue)
+    private MockedStatic<Files> mockQueueReads(Path queue, String customAttribute)
     {
         MockedStatic<Files> files = mockStatic(Files.class);
         for (String attribute : new String[] {PHY_BLK_SIZE, OPT_IO_SIZE, DISC_GRAN})
         {
-            files.when(() -> Files.newInputStream(queue.resolve(attribute)))
-                .thenAnswer(invocation -> new FileInputStream(queue.resolve(attribute).toFile()));
+            // The caller installs this answer once; restubbing would open and discard a stream.
+            if (!attribute.equals(customAttribute))
+            {
+                files.when(() -> Files.newInputStream(queue.resolve(attribute)))
+                    .thenAnswer(invocation -> new FileInputStream(queue.resolve(attribute).toFile()));
+            }
         }
         return files;
     }
@@ -541,7 +545,7 @@ public class BlockSizeInfoTest
                 return 1;
             }
         };
-        try (MockedStatic<Files> files = mockQueueReads(queue))
+        try (MockedStatic<Files> files = mockQueueReads(queue, PHY_BLK_SIZE))
         {
             files.when(() -> Files.newInputStream(queue.resolve(PHY_BLK_SIZE))).thenReturn(chunks);
             return readBlockSizes(queue);
