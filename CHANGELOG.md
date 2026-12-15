@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Satellite: Find block devices by device number when their names are absent from sysfs, fixing storage pool I/O
+  sizes without udev; publish no partial or default values when a queue-limit read fails (GitHub #593, #604)
+
 ## [1.36.0-rc.1] - 2026-12-15
 
 ### Added
@@ -47,8 +52,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: Resource balancing no longer crashes on a missing disk state or stays disabled after a planning
   exception until the controller is restarted (GitHub #597)
 - The resource file in the ErrorReport of a failed `drbdadm adjust` no longer shows the DRBD shared secret
-- Satellite: Find block devices by device number when their names are absent from sysfs, fixing storage pool I/O
-  sizes without udev; publish no partial or default values when a queue-limit read fails (GitHub #593, #604)
 - A failed request that had set new properties no longer leaves an empty node connection behind until restart
 - REST: a clone request with an invalid JSON body is now answered with an error instead of not at all
 - Log ids now stay the same for a whole request, also after satellite answers, instead of being reused by later
