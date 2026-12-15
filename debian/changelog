@@ -1,3 +1,110 @@
+linstor-server (1.36.0~rc.1-1) experimental; urgency=medium
+
+  [ Liang Li ]
+  * Fix PropsContainer rollback leaving size and empty namespaces of new p [...]
+  * Reject connection path changes that leave a path with only one of its  [...]
+  * Hide the DRBD shared secret in the ErrorReport of a failed drbdadm adjust
+  * Reject node type changes that need a default diskless storage pool the [...]
+
+  [ Rene Peinthor ]
+  * Propagate the log id through reactor pipelines
+  * Keep the emitter's log id for events and helper threads
+  * Assert that every log call has a log id
+  * Stlt: Copy volume data with qemu-img if available
+  * REST: Answer clone requests with an invalid body
+  * REST: Return every error body as an ApiCallRc list
+  * Prometheus: Report resource definitions that are missing a tiebreaker
+  * Auto-helper: Take the controller config lock for manageAll
+  * Drbd: wait for the connection before setting a CBT session device read-only
+  * Drbd: report a device as open only once it stayed open
+  * CBT: wait for the session devices to be reported closed on finish
+  * REST: Keep the REST API available after AutoHTTPS is switched off
+  * REST: Let "[http] enabled = false" only disable the plain HTTP listener
+  * CBT: start a session without a node
+  * CBT: finish idle sessions automatically
+  * Clone: resize only after the DRBD resources are connected
+  * linstor.spec: Use /usr/lib64/jvm for the start script JRE on SUSE
+  * SosReport: create the tar without '/' in the names
+
+  [ LINBOT ]
+  * Update dependency io.sentry:sentry to v8.65.0
+  * Update dependency ch.qos.logback:logback-classic to v1.6.8
+  * fix(deps): update dependency io.sentry:sentry to v8.66.0
+  * fix(deps): update dependency io.projectreactor:reactor-bom to v2025.0.9
+  * fix(deps): update dependency io.projectreactor:reactor-test to 3.9.+
+  * fix(deps): update dependency org.postgresql:postgresql to v42.7.15
+  * fix(deps): update dependency io.sentry:sentry to v8.68.0
+
+  [ Gabor Hernadi ]
+  * Ctrl: Pre-set rs-discard-granularity for new thin DRBD volumes
+  * Drbd: Attach thin non-initial replicas as Inconsistent
+  * Ctrl: Rethrow ApiCallRcException from layer helpers
+  * *Cache-, Nvme-Layer: Update usableSize from child-vlm
+  * H2: open the database file with O_DSYNC
+  * H2: add db.jdbc_write_delay and db.jdbc_retention_time, default 0
+  * UnitTests: Disable log-id assertions per reporter
+  * StltExtFiles: Remove cache entries on undeploy
+  * StltExtFiles: Check whitelist before deleting a file
+  * BackupShipping: Release restore lock after failed receive start
+  * BackupShipping: Release a stale restore lock on the next restore
+  * BackupShipping: Test that only a stale restore lock is released
+  * Layers: Prohibit *cache combinations
+  * Rsc, deactivate: Allow to deactivate an NVMe initiator
+  * Tests: Remove unused imports
+  * AbsStorageProvider: Remove unnecessary parameters
+  * AbsStorageProvider: Deactivate vlms after being created if needed
+  * Snapshot: Do not count allocation size twice
+  * BackupShipping: Allow IPv6 addresses
+  * DrbdVlmData: Introduce getDeviceWithMetadata()
+  * Drbd: Forget peers that occupy a slot but are unknown to LINSTOR
+  * Backup,Snapshots: Remove obsolete '*NodeIdsToReset' properties
+  * Checkstyle: Fix rules for import order
+  * Ctrl,node-id: Do not reuse node-ids until all peers ran forget-peer
+  * Ctrl: Fix deadlock when a satellite requests a resource of a deleted node
+  * Drbd: Delete unknown connections if drbdadm adjust fails
+  * AbsVlmData: All layer-volumes should have expectedSize
+  * AbsVlmData: All layer-volumes should have sizeState
+  * DmSetupUtils: Introduce unifying DmTableData
+  * LUKS: Fix resize
+  * VlmDfn, resize: Prohibit resizing while NVMe initiators are active
+  * VlmDfn, resize: Prohibit resizing while BCache resource is active
+  * Storage: Also resize inactive volumes, but only with RESIZE flag
+  * Resize: Only resize once per shared resource
+  * Layers: Only shrink if RESIZE_SHRINK is enabled
+
+  [ Christoph Böhmwalder ]
+  * gitlab-ci: upload the SBOM to Dependency-Track again
+
+  [ Ryan Ronnander ]
+  * Toggle-disk: reject in-use resources for an occupied shared storage pool
+  * Toggle-disk: deactivate within the toggle for an occupied shared pool
+  * Toggle-disk: give a shared copy toggled back to diskless its own node-id
+  * AutoDrbdProxy: update the satellites after enabling DRBD Proxy
+  * Drbd,peerSlots: count diskful peers in the peer slot check
+  * Drbd: give new resources a node ID unused next to shared copies
+  * Drbd: keep the shared node ID when an INACTIVE copy is deleted
+  * Controller: count shared copies once in the peer slot check
+  * MakeAvailable: prepare dual-primary across shared storage pools
+  * SnapshotDelete: keep the definition until deferred shared snapshots are gone
+  * Shared storage: refuse to deactivate a copy whose node is offline
+  * Activate: wait until the resource is ready
+  * LiveMigrate: support diskless to diskless migration with protocol A
+  * MakeAvailable: wait until a live migration target is connected
+  * MakeAvailable: wait when the resource is diskless on the migration source
+  * MakeAvailable: activate a migration target with the migration options
+  * MakeAvailable: set the migration options after a new target connects
+
+  [ maximeozenne ]
+  * K8s CRD: make the CRD client cache thread-safe
+
+  [ Lars Ellenberg ]
+  * Drbd: do not put a bitmap UUID into the initial replica's own slot
+
+  [ Nick Pavlov ]
+  * Controller: Handle a missing disk state, keep balancing after errors
+
+ -- Rene Peinthor <rene.peinthor@linbit.com>  Tue, 15 Dec 2026 09:30:11 +0000
+
 linstor-server (1.36.0~beta.1-1) experimental; urgency=medium
 
   [ Rene Peinthor ]

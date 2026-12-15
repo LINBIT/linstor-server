@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.36.0-rc.1] - 2026-12-15
+
 ### Added
 
 - Prometheus: New metric `linstor_resource_definition_tiebreaker_missing` reports resource definitions that should
