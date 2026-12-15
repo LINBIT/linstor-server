@@ -546,41 +546,43 @@ public class CtrlSosReportApiCallHandler
 
         Stream<Node> nodeStream = getNodeStreamForSosReport(nodes, rscs, excludeNodes);
         List<Node> nodeList = nodeStream.collect(Collectors.toList());
+        Path sosDir = tmpDir.resolve(sosReportName);
+        // names relative to sosDir, see createTar
         List<String> namesForTar = new ArrayList<>();
         if (includeCtrl)
         {
-            namesForTar.add(sosReportName + "/_" + LinStor.CONTROLLER_MODULE);
+            namesForTar.add("_" + LinStor.CONTROLLER_MODULE);
             createControllerFilesInto(tmpDir, sosReportName, since);
         }
         namesForTar.addAll(
             nodeList.stream()
-                .map(node -> sosReportName + "/" + node.getName().displayValue)
+                .map(node -> node.getName().displayValue)
                 .collect(Collectors.toList())
         );
         for (String name : namesForTar)
         {
             try
             {
-                makeDir(tmpDir.resolve(name));
+                makeDir(sosDir.resolve(name));
             }
             catch (IOException exc)
             {
                 throw new ApiRcException(
                     ApiCallRcImpl.simpleEntry(
                         ApiConsts.FAIL_UNKNOWN_ERROR,
-                        "Failed to create directory: " + tmpDir.resolve(name)
+                        "Failed to create directory: " + sosDir.resolve(name)
                     ),
                     exc
                 );
             }
         }
-        namesForTar.add(sosReportName + "/" + QUERY_FILE);
+        namesForTar.add(QUERY_FILE);
         append(
-            tmpDir.resolve(sosReportName + "/" + QUERY_FILE),
+            sosDir.resolve(QUERY_FILE),
             (queryParams == null ? "<no query-params>" : queryParams).getBytes(StandardCharsets.UTF_8),
             System.currentTimeMillis()
         );
-        createTar(tmpDir, fileName, namesForTar);
+        createTar(tmpDir, sosReportName, fileName, namesForTar);
 
         Flux<ApiCallRc> ret = Flux.empty();
 
@@ -1124,20 +1126,27 @@ public class CtrlSosReportApiCallHandler
     }
 
     /**
-     * Creates a $fileName.tar.gz file from the given source directory using the given directories relative to
-     * '$source/tmp'.
-     * The $source path is 'rm -rf'ed in the end.
+     * Creates the $fileName.tar.gz file from the given names in '$tmpDir/$sosReportName', in the given order. Every
+     * entry in the tar is prefixed with '$sosReportName/'.
+     * The $tmpDir path is 'rm -rf'ed in the end.
      *
-     * @param source The directory in which the tar command should operate.
+     * The names are given relative to '$tmpDir/$sosReportName' instead of '$sosReportName/$name' relative to $tmpDir:
+     * the Ubuntu 26.04 tar opens names that contain a '/' with openat2, without a fallback if that fails with ENOSYS.
+     * The seccomp filter of RestrictSUIDSGID (implied by DynamicUser in linstor-controller.service) does exactly that.
+     *
+     * @param tmpDir The temporary directory, containing the $sosReportName directory.
+     * @param sosReportName The directory in $tmpDir whose entries are archived, also the prefix of all entries in
+     *   the tar.
      * @param fileName The resulting filename of the tar command.
-     * @param directories The list of directories to include in the tar.
+     * @param names The list of files and directories in '$tmpDir/$sosReportName' to include in the tar. Must not
+     *   contain a '/'.
      *
      * @throws IOException Any IO error from the tar command (i.e. no space left).
      * @throws ExtCmdFailedException If the tar command returns a non-zero exit code.
      * @throws ChildProcessTimeoutException If the tar command has not IO progress for 45s (or whatever the currently
      *   configured timeout is).
      */
-    private void createTar(Path source, String fileName, List<String> directories)
+    private void createTar(Path tmpDir, String sosReportName, String fileName, List<String> names)
         throws IOException, ExtCmdFailedException, ChildProcessTimeoutException
     {
         ExtCmd extCommand = extCmdFactory.create();
@@ -1145,10 +1154,12 @@ public class CtrlSosReportApiCallHandler
         List<String> cmd = new ArrayList<>();
         cmd.add("tar");
         cmd.add("-C");
-        cmd.add(source.toString());
+        cmd.add(tmpDir.resolve(sosReportName).toString());
+        // prefix every entry (and hardlink target, but no symlink target) with the sos report name
+        cmd.add("--transform=s,^," + sosReportName + "/,S");
         cmd.add("-czf"); // no -v to prevent "Data buffer size exceeded" exception
         cmd.add(fileName);
-        cmd.addAll(directories);
+        cmd.addAll(names);
         String[] command = cmd.toArray(new String[0]);
 
         OutputData output = extCommand.exec(command);
@@ -1157,7 +1168,7 @@ public class CtrlSosReportApiCallHandler
             throw new ExtCmdFailedException(command, output);
         }
 
-        FileUtils.deleteDirectoryWithContent(source, errorReporter);
+        FileUtils.deleteDirectoryWithContent(tmpDir, errorReporter);
     }
 
     private Stream<Node> getNodeStreamForSosReport(Set<String> nodes, Set<String> rscs, Set<String> excludeNodes)

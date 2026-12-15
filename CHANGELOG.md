@@ -80,6 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Controller: Finishing a CBT session right after closing its device no longer fails with `still in use`
 - Satellite: Delete cached entries of extFiles <-> rscDfn mapping to prevent future devMgr cycles to recheck entries
   that were already deleted / undeployed previously
+- Controller: `sos-report create` no longer fails with `Cannot stat: Function not implemented` on Ubuntu 26.04 since
+  its tar security update 1.35+dfsg-4ubuntu0.5
 - Satellite: Undeploying a file at a non-whitelisted path no longer deletes the file if it exists but fails instead
 - Controller: A resource in a shared storage pool is no longer deactivated or moved away while its node is offline
 - Controller: Activating a resource now waits until DRBD is connected, so a client that opens the device right after
