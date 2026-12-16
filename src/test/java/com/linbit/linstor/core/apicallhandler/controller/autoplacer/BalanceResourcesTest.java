@@ -15,9 +15,6 @@ import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.StorPool;
 import com.linbit.linstor.core.repository.SystemConfRepository;
-import com.linbit.linstor.event.EventWaiter;
-import com.linbit.linstor.event.ObjectIdentifier;
-import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.layer.drbd.drbdstate.DiskState;
 import com.linbit.linstor.layer.drbd.drbdstate.ReplState;
 import com.linbit.linstor.netcom.Peer;
@@ -35,10 +32,13 @@ import com.linbit.utils.Pair;
 import jakarta.inject.Inject;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import org.junit.Before;
@@ -48,6 +48,7 @@ import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 
@@ -64,9 +65,12 @@ import static org.junit.Assert.assertThrows;
  * expectBalance(-1);                           // + adjust, - delete, 0 noop
  * </pre>
  *
- * The flux-based deletion / auto-place handlers are mocked, so {@link BalanceResources#balanceResources(long)}
- * only decides what to do; the returned {@code Pair<adjustedRscDfnCount, deletedRscCount>} is asserted via
- * {@link #expectBalance(int)}.
+ * The flux-based deletion / auto-place handlers are mocked. {@link BalanceResources#balanceResources(long)} plans
+ * what to do; the returned {@code Pair<adjustedRscDfnCount, deletedRscCount>} is asserted via
+ * {@link #expectBalance(int)}. The {@link ScopeRunner} mock runs every planned deletion step right away, so the
+ * check that each deletion repeats before it runs is part of every test. Which resources the deletion handler was
+ * called for is asserted via {@link #expectDeleted(String...)} and {@link #expectNotDeleted(String)}, and
+ * {@link #beforeDeletionStep} can change the cluster between planning and deletion.
  */
 public class BalanceResourcesTest extends GenericDbBase
 {
@@ -98,7 +102,9 @@ public class BalanceResourcesTest extends GenericDbBase
     private LockGuardFactory lockGuardFactory;
 
     private BalanceResources balanceResources;
-    private EventWaiter eventWaiterMock;
+    private CtrlRscDeleteApiCallHandler rscDeleteHandlerMock;
+    /** Runs right before each planned deletion step, i.e. after all deletions of the run were planned. */
+    private ThrowingRunnable beforeDeletionStep;
 
     /** One satellite state per node, shared by all resources of that node. */
     private final Map<NodeName, SatelliteState> satelliteStates = new HashMap<>();
@@ -111,17 +117,34 @@ public class BalanceResourcesTest extends GenericDbBase
         satelliteStates.clear();
         vlmNr = new VolumeNumber(VLM_NR);
 
-        ResourceStateEvent rscStateEventMock = Mockito.mock(ResourceStateEvent.class);
+        beforeDeletionStep = () ->
+        {
+        };
 
-        eventWaiterMock = Mockito.mock(EventWaiter.class);
-        Mockito.when(eventWaiterMock.waitForStream(Mockito.any(), Mockito.any()))
-            .thenReturn(Flux.empty());
-
+        // runs the step right away (without taking the locks), after the hook that may change the cluster
         ScopeRunner scopeRunnerMock = Mockito.mock(ScopeRunner.class);
         Mockito.when(scopeRunnerMock.fluxInTransactionalScope(Mockito.anyString(), Mockito.any(), Mockito.any()))
-            .thenReturn(Flux.empty());
+            .thenAnswer(
+                invocation -> Flux.defer(
+                    () ->
+                    {
+                        Callable<Flux<Object>> step = invocation.getArgument(2);
+                        try
+                        {
+                            beforeDeletionStep.run();
+                            return step.call();
+                        }
+                        catch (Exception exc)
+                        {
+                            return Flux.error(exc);
+                        }
+                    }
+                )
+            );
 
-        CtrlRscDeleteApiCallHandler rscDeleteHandlerMock = Mockito.mock(CtrlRscDeleteApiCallHandler.class);
+        rscDeleteHandlerMock = Mockito.mock(CtrlRscDeleteApiCallHandler.class);
+        Mockito.when(rscDeleteHandlerMock.deleteResource(Mockito.anyString(), Mockito.anyString()))
+            .thenReturn(Flux.empty());
 
         CtrlRscAutoPlaceApiCallHandler autoPlaceHandlerMock = Mockito.mock(CtrlRscAutoPlaceApiCallHandler.class);
         Mockito.when(
@@ -139,8 +162,6 @@ public class BalanceResourcesTest extends GenericDbBase
             systemConfRepository,
             resourceDefinitionRepository,
             autoUnplacer,
-            rscStateEventMock,
-            eventWaiterMock,
             scopeRunnerMock,
             lockGuardFactory,
             rscDeleteHandlerMock,
@@ -572,6 +593,53 @@ public class BalanceResourcesTest extends GenericDbBase
         expectBalance(1, 1);
     }
 
+    /**
+     * All deletions of a run are planned at once. A planned copy that turned diskless until its deletion runs
+     * (e.g. the auto-diskful cleanup made it a tiebreaker) has to be kept, and must not block the deletions
+     * planned after it.
+     */
+    @Test
+    public void plannedCopyTurnedDisklessIsKeptTest() throws Exception
+    {
+        Resource changedRsc = cluster().replicaCount(1)
+            .rsc("node1", "rscA").inUse()
+            .rsc("node2", "rscA").rsc;
+        cluster()
+            .rsc("node1", "rscB").inUse()
+            .rsc("node2", "rscB");
+        beforeDeletionStep = () -> setDiskless(changedRsc);
+
+        expectBalance(-2);
+        expectDeleted("node2/rscB");
+    }
+
+    @Test
+    public void raisedPlaceCountKeepsPlannedCopyTest() throws Exception
+    {
+        cluster().replicaCount(1)
+            .rsc("node1").inUse()
+            .rsc("node2");
+        beforeDeletionStep = () -> cluster().replicaCount(2);
+
+        expectBalance(-1);
+        expectDeleted();
+    }
+
+    @Test
+    public void failedDeletionDoesNotStopFollowingDeletionsTest() throws Exception
+    {
+        cluster().replicaCount(1)
+            .rsc("node1", "rscA").inUse()
+            .rsc("node2", "rscA")
+            .rsc("node1", "rscB").inUse()
+            .rsc("node2", "rscB");
+        Mockito.when(rscDeleteHandlerMock.deleteResource("node2", "rscA"))
+            .thenReturn(Flux.error(new IllegalStateException("deletion failed")));
+
+        expectBalance(-2);
+        expectDeleted("node2/rscA", "node2/rscB");
+    }
+
     private ClusterBuilder cluster()
     {
         return new ClusterBuilder();
@@ -595,15 +663,57 @@ public class BalanceResourcesTest extends GenericDbBase
         assertEquals("unexpected number of resources to delete", expectedDeleteRef, (int) result.objB);
     }
 
-    private void expectNotDeleted(String nodeNameRef) throws Exception
+    private void expectNotDeleted(String nodeNameRef)
     {
-        ArgumentCaptor<ObjectIdentifier> deletedCaptor = ArgumentCaptor.forClass(ObjectIdentifier.class);
-        Mockito.verify(eventWaiterMock, Mockito.atLeastOnce()).waitForStream(Mockito.any(), deletedCaptor.capture());
-        NodeName nodeName = new NodeName(nodeNameRef);
-        for (ObjectIdentifier deleted : deletedCaptor.getAllValues())
+        List<String> deleted = deletedRscs();
+        assertFalse("no resource was deleted at all", deleted.isEmpty());
+        for (String nodeAndRsc : deleted)
         {
-            assertNotEquals("resource was deleted on " + nodeNameRef, nodeName, deleted.getNodeName());
+            assertNotEquals("resource was deleted on " + nodeNameRef, nodeNameRef, nodeAndRsc.split("/")[0]);
         }
+    }
+
+    /**
+     * Asserts for which resources (as {@code "node/rscName"}, in any order) the deletion handler was called.
+     */
+    private void expectDeleted(String... nodeAndRscRef)
+    {
+        List<String> expected = new ArrayList<>(Arrays.asList(nodeAndRscRef));
+        Collections.sort(expected);
+        List<String> deleted = deletedRscs();
+        Collections.sort(deleted);
+        assertEquals("unexpected deleted resources", expected, deleted);
+    }
+
+    private List<String> deletedRscs()
+    {
+        ArgumentCaptor<String> nodeNameCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> rscNameCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(rscDeleteHandlerMock, Mockito.atLeast(0))
+            .deleteResource(nodeNameCaptor.capture(), rscNameCaptor.capture());
+        List<String> deleted = new ArrayList<>();
+        for (int idx = 0; idx < nodeNameCaptor.getAllValues().size(); idx++)
+        {
+            deleted.add(nodeNameCaptor.getAllValues().get(idx) + "/" + rscNameCaptor.getAllValues().get(idx));
+        }
+        return deleted;
+    }
+
+    private void setDiskless(Resource rscRef) throws Exception
+    {
+        rscRef.getStateFlags().enableFlags(Resource.Flags.DRBD_DISKLESS);
+        satelliteState(rscRef.getNode()).setOnVolume(
+            rscRef.getResourceDefinition().getName(),
+            vlmNr,
+            SatelliteVolumeState::setDiskState,
+            DiskState.DISKLESS.toString()
+        );
+    }
+
+    @FunctionalInterface
+    private interface ThrowingRunnable
+    {
+        void run() throws Exception;
     }
 
     /**

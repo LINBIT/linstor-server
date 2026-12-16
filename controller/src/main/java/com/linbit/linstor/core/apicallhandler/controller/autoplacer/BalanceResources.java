@@ -10,22 +10,19 @@ import com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscAutoPlaceApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscDeleteApiCallHandler;
 import com.linbit.linstor.core.identifier.NodeName;
+import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.objects.AbsResource;
 import com.linbit.linstor.core.objects.Resource;
 import com.linbit.linstor.core.objects.ResourceDefinition;
 import com.linbit.linstor.core.objects.ResourceGroup;
 import com.linbit.linstor.core.repository.ResourceDefinitionRepository;
 import com.linbit.linstor.core.repository.SystemConfRepository;
-import com.linbit.linstor.event.EventWaiter;
-import com.linbit.linstor.event.ObjectIdentifier;
-import com.linbit.linstor.event.common.ResourceStateEvent;
 import com.linbit.linstor.layer.drbd.drbdstate.ReplState;
 import com.linbit.linstor.logging.ErrorReporter;
 import com.linbit.linstor.logging.LogIdContext;
 import com.linbit.linstor.netcom.Peer;
 import com.linbit.linstor.netcom.PeerNotConnectedException;
 import com.linbit.linstor.netcom.PeerTask;
-import com.linbit.linstor.propscon.InvalidKeyException;
 import com.linbit.linstor.satellitestate.SatelliteResourceState;
 import com.linbit.linstor.satellitestate.SatelliteState;
 import com.linbit.linstor.stateflags.FlagsHelper;
@@ -61,8 +58,6 @@ public class BalanceResources
     private final AutoUnplacer autoUnplacer;
     private final SystemConfRepository systemConfRepository;
     private final ResourceDefinitionRepository rscDfnRepo;
-    private final ResourceStateEvent resourceStateEvent;
-    private final EventWaiter eventWaiter;
     private final ScopeRunner scopeRunner;
     private final LockGuardFactory lockGuardFactory;
     private final CtrlRscDeleteApiCallHandler rscDeleteApiCallHandler;
@@ -77,8 +72,6 @@ public class BalanceResources
         SystemConfRepository systemConfRepositoryRef,
         ResourceDefinitionRepository rscDfnRepoRef,
         AutoUnplacer autoUnplacerRef,
-        ResourceStateEvent resourceStateEventRef,
-        EventWaiter eventWaiterRef,
         ScopeRunner scopeRunnerRef,
         LockGuardFactory lockGuardFactoryRef,
         CtrlRscDeleteApiCallHandler rscDeleteApiCallHandlerRef,
@@ -90,8 +83,6 @@ public class BalanceResources
         systemConfRepository = systemConfRepositoryRef;
         rscDfnRepo = rscDfnRepoRef;
         autoUnplacer = autoUnplacerRef;
-        resourceStateEvent = resourceStateEventRef;
-        eventWaiter = eventWaiterRef;
         scopeRunner = scopeRunnerRef;
         lockGuardFactory = lockGuardFactoryRef;
         rscDeleteApiCallHandler = rscDeleteApiCallHandlerRef;
@@ -199,91 +190,172 @@ public class BalanceResources
         return fixed;
     }
 
+    /**
+     * All deletions of a balance run are planned at once, but executed one after another. Until a deletion runs,
+     * other operations (auto-diskful cleanup, toggle-disk, users) might have changed the resource definition, so
+     * the conditions under which the resource was chosen are checked again right before it is deleted.
+     */
     private Flux<ApiCallRc> removeExcessFlux(Resource rsc)
     {
-        return eventWaiter.waitForStream(
-                resourceStateEvent.get(),
-                ObjectIdentifier.resource(rsc.getNode().getName(), rsc.getResourceDefinition().getName())
-            )
-            .skipUntil(usage -> usage.getUpToDate())
-            .next()
-            .thenMany(
-                scopeRunner.fluxInTransactionalScope(
-                    "Delete excess after BalanceResourceTask of " + CtrlRscApiCallHandler.getRscDescription(rsc),
-                    lockGuardFactory.buildDeferred(WRITE, LockGuardFactory.LockObj.RSC_DFN_MAP),
-                    () -> removeExcessFluxInTransaction(rsc)
-                )
-            )
-            .onErrorResume(PeerNotConnectedException.class, ignored -> Flux.empty());
-    }
-
-    private Flux<ApiCallRc> removeExcessFluxInTransaction(Resource rsc)
-        throws InvalidKeyException
-    {
-        return rscDeleteApiCallHandler.deleteResource(
-            rsc.getNode().getName().displayValue,
-            rsc.getResourceDefinition().getName().displayValue
-        ).contextWrite(
-            LogIdContext.putCurrentIfAbsent(Context.of(
-                ApiModule.API_CALL_NAME,
-                "Deleting excess " + CtrlRscApiCallHandler.getRscDescription(rsc),
-                Peer.class,
-                rsc.getNode().getPeer()
-            ))
+        NodeName nodeName = rsc.getNode().getName();
+        ResourceName rscName = rsc.getResourceDefinition().getName();
+        String rscDescr = CtrlRscApiCallHandler.getRscDescription(rsc);
+        return continueOnError(
+            scopeRunner.fluxInTransactionalScope(
+                "Delete excess after BalanceResourceTask of " + rscDescr,
+                lockGuardFactory.buildDeferred(WRITE, LockGuardFactory.LockObj.RSC_DFN_MAP),
+                () -> removeExcessFluxInTransaction(nodeName, rscName, rscDescr)
+            ),
+            "Deleting excess " + rscDescr
         );
     }
 
-    @SuppressWarnings("checkstyle:returncount")
+    private Flux<ApiCallRc> removeExcessFluxInTransaction(NodeName nodeName, ResourceName rscName, String rscDescr)
+    {
+        Flux<ApiCallRc> flux;
+        @Nullable ResourceDefinition rscDfn = rscDfnRepo.get(rscName);
+        @Nullable Resource rsc = rscDfn == null ? null : rscDfn.getResource(nodeName);
+        @Nullable String keepReason = rsc == null ? "it does not exist anymore" : findReasonToKeep(rsc);
+        if (rsc == null || keepReason != null)
+        {
+            log.logInfo(
+                "BalanceResourcesTask/%s: not deleting the resource on node %s anymore: %s",
+                rscName,
+                nodeName,
+                keepReason
+            );
+            flux = Flux.empty();
+        }
+        else
+        {
+            flux = rscDeleteApiCallHandler.deleteResource(nodeName.displayValue, rscName.displayValue)
+                .contextWrite(
+                    LogIdContext.putCurrentIfAbsent(Context.of(
+                        ApiModule.API_CALL_NAME,
+                        "Deleting excess " + rscDescr,
+                        Peer.class,
+                        rsc.getNode().getPeer()
+                    ))
+                );
+        }
+        return flux;
+    }
+
+    /**
+     * Checks again what made {@link #planAndRun(long)} choose the given resource for deletion.
+     *
+     * @return why the resource has to be kept now, or null if it can still be deleted
+     */
+    private @Nullable String findReasonToKeep(Resource rsc)
+    {
+        @Nullable String reason;
+        ResourceDefinition rscDfn = rsc.getResourceDefinition();
+        if (rsc.getStateFlags().isSomeSet(Resource.Flags.DELETE, Resource.Flags.DRBD_DELETE))
+        {
+            reason = "it is already being deleted";
+        }
+        else if (rsc.isDiskless())
+        {
+            reason = "it is not diskful anymore";
+        }
+        else
+        {
+            // also requires all diskful resources to be UpToDate without any resync running
+            reason = findRscDfnIgnoreReason(rscDfn);
+            if (reason == null)
+            {
+                List<Resource> diskful = rscDfn.getNotDeletedDiskful();
+                filterDiskfull(diskful);
+                int replicaCount = rscDfn.getResourceGroup().getAutoPlaceConfig().getReplicaCount();
+                if (!getFixedResources(Collections.singletonList(rsc)).isEmpty())
+                {
+                    reason = "it is in use, inactive, within its grace period or its state is unknown";
+                }
+                else if (!diskful.contains(rsc))
+                {
+                    reason = "it does not count as diskful anymore";
+                }
+                else if (diskful.size() <= replicaCount)
+                {
+                    reason = String.format(
+                        "only %d diskful resource(s) left for a place count of %d",
+                        diskful.size(),
+                        replicaCount
+                    );
+                }
+            }
+        }
+        return reason;
+    }
+
+    /**
+     * A failed step of a balance run is reported, but must not cancel the steps planned after it.
+     */
+    private Flux<ApiCallRc> continueOnError(Flux<ApiCallRc> stepFlux, String stepDescr)
+    {
+        return stepFlux.onErrorResume(
+            exc ->
+            {
+                if (exc instanceof PeerNotConnectedException)
+                {
+                    log.logWarning("BalanceResourcesTask: %s skipped: %s", stepDescr, exc.getMessage());
+                }
+                else
+                {
+                    log.reportError(exc);
+                }
+                return Flux.empty();
+            }
+        );
+    }
+
     private boolean shouldIgnoreRscDfn(ResourceDefinition rscDfn)
     {
-        @Nullable String rscIgnoreReason = findRscIgnoreReason(rscDfn);
+        @Nullable String ignoreReason = findRscDfnIgnoreReason(rscDfn);
+        if (ignoreReason != null)
+        {
+            log.logDebug("BalanceResourcesTask/%s: %s", rscDfn.getName(), ignoreReason);
+        }
+        return ignoreReason != null;
+    }
 
+    @SuppressWarnings("checkstyle:returncount")
+    private @Nullable String findRscDfnIgnoreReason(ResourceDefinition rscDfn)
+    {
+        @Nullable String rscIgnoreReason = findRscIgnoreReason(rscDfn);
         if (rscIgnoreReason != null)
         {
-            log.logDebug("BalanceResourcesTask/%s: %s", rscDfn.getName(), rscIgnoreReason);
-            return true;
+            return rscIgnoreReason;
         }
 
         if (!rscDfn.usesLayer(DeviceLayerKind.DRBD))
         {
-            log.logDebug("BalanceResourcesTask/%s: Ignore because no DRBD", rscDfn.getName());
-            return true;
+            return "Ignore because no DRBD";
         }
 
         if (rscDfn.getFlags().isSet(ResourceDefinition.Flags.DELETE))
         {
-            log.logDebug("BalanceResourcesTask/%s: Ignore because rscDfn in delete", rscDfn.getName());
-            return true;
+            return "Ignore because rscDfn in delete";
         }
 
         if (isRscDfnDisabled(rscDfn))
         {
-            log.logDebug("BalanceResourcesTask/%s: Ignore because rscDfn disabled by prop", rscDfn.getName());
-            return true;
+            return "Ignore because rscDfn disabled by prop";
         }
 
         if (!hasAtLeastOneUpToDate(rscDfn))
         {
-            log.logDebug("BalanceResourcesTask/%s: Ignore because no UpToDate resource", rscDfn.getName());
-            return true;
+            return "Ignore because no UpToDate resource";
         }
 
         if (!areAllVolumesInGoodReplicationState(rscDfn))
         {
-            log.logDebug(
-                "BalanceResourcesTask/%s: Ignore because some volumes do not have an established replication",
-                rscDfn.getName()
-            );
-            return true;
+            return "Ignore because some volumes do not have an established replication";
         }
 
         if (hasUnexpectedlyNotUpToDateDiskful(rscDfn))
         { // this should not trigger in case of SkipDisk
-            log.logDebug(
-                "BalanceResourcesTask/%s: Ignore because a non-skip-disk diskful resource is not UpToDate",
-                rscDfn.getName()
-            );
-            return true;
+            return "Ignore because a non-skip-disk diskful resource is not UpToDate";
         }
 
         { // check SkipDiskLimit
@@ -311,18 +383,15 @@ public class BalanceResources
             List<Resource> skipDiskResources = getResourcesWithSkipDisk(rscDfn.streamResource().toList());
             if (skipDiskResources.size() > skipDiskLimit)
             {
-                log.logDebug(
-                    "BalanceResourcesTask/%s: Ignore because rscDfn has already %d resources with SkipDisk, " +
-                        "max %d tolerated",
-                    rscDfn.getName(),
+                return String.format(
+                    "Ignore because rscDfn has already %d resources with SkipDisk, max %d tolerated",
                     skipDiskResources.size(),
                     skipDiskLimit
                 );
-                return true;
             }
         }
 
-        return false;
+        return null;
     }
 
     private @Nullable String findRscIgnoreReason(ResourceDefinition rscDfnRef)
@@ -571,11 +640,14 @@ public class BalanceResources
         for (var rscDfn : adjustRscDfns)
         {
             flux = flux.concatWith(
-                ctrlRscAutoPlaceApiCallHandler.autoPlace(
-                    rscDfn.getName().displayValue,
-                    rscDfn.getResourceGroup().getAutoPlaceConfig().getApiData(),
-                    false,
-                    Collections.emptyList()
+                continueOnError(
+                    ctrlRscAutoPlaceApiCallHandler.autoPlace(
+                        rscDfn.getName().displayValue,
+                        rscDfn.getResourceGroup().getAutoPlaceConfig().getApiData(),
+                        false,
+                        Collections.emptyList()
+                    ),
+                    "Auto-placing " + rscDfn.getName().displayValue
                 )
             );
         }
