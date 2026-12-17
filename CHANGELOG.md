@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- REST: volumes in resource and volume lists now also return their volume definition size (`definition_size_kib`)
+
 ### Fixed
 
 - Satellite: Find block devices by device number when their names are absent from sysfs, fixing storage pool I/O

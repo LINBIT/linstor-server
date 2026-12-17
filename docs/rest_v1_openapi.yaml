@@ -7876,6 +7876,12 @@ components:
           $ref: '#/components/schemas/ProviderKind'
         device_path:
           type: string
+        definition_size_kib:
+          type: integer
+          format: int64
+          description: |
+            Size of the volume definition in KiB. This is the size the volume is supposed to have, it changes as soon
+            as the volume definition is resized, before the volume itself has been resized.
         allocated_size_kib:
           type: integer
           format: int64

@@ -19,6 +19,8 @@ public interface VolumeApi
     int getVlmNr();
     long getFlags();
     Map<String, String> getVlmProps();
+    /** returns the size of the volume definition in KiB, if known */
+    Optional<Long> getVlmDfnSize();
     Optional<Long> getAllocatedSize();
     Optional<Long> getUsableSize();
 

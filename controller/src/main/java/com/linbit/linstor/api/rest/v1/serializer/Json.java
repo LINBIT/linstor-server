@@ -850,6 +850,7 @@ public class Json
         volume.provider_kind = deviceProviderKindAsString(vlmApi.getStorPoolDeviceProviderKind());
 
         volume.device_path = vlmApi.getDevicePath();
+        volume.definition_size_kib = vlmApi.getVlmDfnSize().orElse(null);
         volume.allocated_size_kib = vlmApi.getAllocatedSize().orElse(null);
 
         volume.props = vlmApi.getVlmProps();

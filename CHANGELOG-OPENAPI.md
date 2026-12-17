@@ -17,6 +17,7 @@ All notable changes to Linstor OPENAPI(REST) will be documented in this file.
   - Added POST/GET/DELETE /v1/resource-definitions/{resource}/snapshots/{snapshot}/cbt-session to start, show and
     finish a CBT session, and GET .../cbt-session/volumes/{volume_number}/extents for the extents of a volume
     (ovirt-imageio style: `dirty` and `zero` flags, `mode` dirty or zero)
+  - Added `definition_size_kib` to Volume
 
 ## [1.29.1]
 

@@ -26,6 +26,7 @@ public class VlmPojo implements VolumeApi
     private final int vlmNr;
     private final long vlmFlags;
     private final Map<String, String> vlmProps;
+    private final Optional<Long> vlmDfnSize;
     private final Optional<Long> allocated;
     private final Optional<Long> usableSize;
     private final @Nullable List<PairNonNull<String, VlmLayerDataApi>> layerData;
@@ -41,6 +42,7 @@ public class VlmPojo implements VolumeApi
         final int vlmNrRef,
         final long vlmFlagsRef,
         final Map<String, String> vlmPropsRef,
+        final Optional<Long> vlmDfnSizeRef,
         final Optional<Long> allocatedRef,
         final Optional<Long> usableSizeRef,
         final @Nullable List<PairNonNull<String, VlmLayerDataApi>> layerDataRef,
@@ -55,6 +57,7 @@ public class VlmPojo implements VolumeApi
         vlmNr = vlmNrRef;
         vlmFlags = vlmFlagsRef;
         vlmProps = vlmPropsRef;
+        vlmDfnSize = vlmDfnSizeRef;
         allocated = allocatedRef;
         usableSize = usableSizeRef;
         layerData = layerDataRef;
@@ -97,6 +100,12 @@ public class VlmPojo implements VolumeApi
     public Map<String, String> getVlmProps()
     {
         return vlmProps;
+    }
+
+    @Override
+    public Optional<Long> getVlmDfnSize()
+    {
+        return vlmDfnSize;
     }
 
     @Override

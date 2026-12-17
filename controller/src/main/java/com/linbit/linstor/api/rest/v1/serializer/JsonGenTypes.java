@@ -739,6 +739,11 @@ public class JsonGenTypes
         public @Nullable String storage_pool_name;
         public @Nullable String provider_kind;
         public @Nullable String device_path;
+        /**
+         * Size of the volume definition in KiB. This is the size the volume is supposed to have, it changes as soon
+         * as the volume definition is resized, before the volume itself has been resized.
+         */
+        public @Nullable Long definition_size_kib;
         public @Nullable Long allocated_size_kib;
         public @Nullable Long usable_size_kib;
         public Map<String, String> props = Collections.emptyMap();

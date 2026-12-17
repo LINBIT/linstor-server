@@ -75,6 +75,12 @@ public class VlmApiData implements VolumeApi
     }
 
     @Override
+    public Optional<Long> getVlmDfnSize()
+    {
+        return Optional.empty(); // not part of the protobuf message, the volume definition is sent separately
+    }
+
+    @Override
     public Optional<Long> getAllocatedSize()
     {
         return vlm.hasAllocatedSize() ?

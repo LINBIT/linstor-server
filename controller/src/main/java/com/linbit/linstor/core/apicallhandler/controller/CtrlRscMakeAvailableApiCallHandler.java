@@ -1689,6 +1689,7 @@ public class CtrlRscMakeAvailableApiCallHandler
                             vlmsProps,
                             Optional.empty(),
                             Optional.empty(),
+                            Optional.empty(),
                             null,
                             null,
                             null,

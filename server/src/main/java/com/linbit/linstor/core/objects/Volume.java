@@ -436,6 +436,7 @@ public class Volume extends AbsVolume<Resource>
             vlmNr.value,
             getFlags().getFlagsBits(),
             getProps().cloneMap(),
+            Optional.of(volumeDfn.getVolumeSize()),
             Optional.ofNullable(allocated),
             Optional.ofNullable(usableSize.get()),
             layerDataList,
