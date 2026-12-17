@@ -852,6 +852,7 @@ public class Json
         volume.device_path = vlmApi.getDevicePath();
         volume.definition_size_kib = vlmApi.getVlmDfnSize().orElse(null);
         volume.allocated_size_kib = vlmApi.getAllocatedSize().orElse(null);
+        volume.usable_size_kib = vlmApi.getUsableSize().orElse(null);
 
         volume.props = vlmApi.getVlmProps();
         volume.flags = FlagsHelper.toStringList(Volume.Flags.class, vlmApi.getFlags());

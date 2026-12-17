@@ -37,6 +37,7 @@ public class VlmSizeApiTest extends GenericDbBase
     private static final long VLM_DFN_SIZE = 10L * 1024L;
     private static final long VLM_DFN_SIZE_RESIZED = 20L * 1024L;
     private static final long ALLOCATED_SIZE = 4L * 1024L;
+    private static final long USABLE_SIZE = 12L * 1024L;
 
     @Before
     public void setUp() throws Exception
@@ -66,6 +67,22 @@ public class VlmSizeApiTest extends GenericDbBase
         vlm.getVolumeDefinition().setVolumeSize(VLM_DFN_SIZE_RESIZED);
 
         assertThat(Json.apiToVolume(vlm.getApiData(null)).definition_size_kib).isEqualTo(VLM_DFN_SIZE_RESIZED);
+    }
+
+    @Test
+    public void volumeReturnsItsUsableSizeOnceReported() throws Exception
+    {
+        Volume vlm = createVolume();
+
+        JsonGenTypes.Volume unreported = Json.apiToVolume(vlm.getApiData(null));
+        assertThat(unreported.usable_size_kib).isNull();
+        assertThat(toJsonNode(unreported).has("usable_size_kib")).isFalse();
+
+        vlm.setUsableSize(USABLE_SIZE);
+
+        JsonGenTypes.Volume reported = Json.apiToVolume(vlm.getApiData(null));
+        assertThat(reported.usable_size_kib).isEqualTo(USABLE_SIZE);
+        assertThat(toJsonNode(reported).get("usable_size_kib").asLong()).isEqualTo(USABLE_SIZE);
     }
 
     @Test

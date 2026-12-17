@@ -19,6 +19,9 @@ All notable changes to Linstor OPENAPI(REST) will be documented in this file.
     (ovirt-imageio style: `dirty` and `zero` flags, `mode` dirty or zero)
   - Added `definition_size_kib` to Volume
 
+### Fixed
+  - `usable_size_kib` of Volume is now returned, it was documented but never set
+
 ## [1.29.1]
 
 ### Added

@@ -7888,6 +7888,9 @@ components:
         usable_size_kib:
           type: integer
           format: int64
+          description: |
+            Size of the device of the volume in KiB, as reported by the satellite. Not set as long as the satellite
+            has not reported it.
         props:
           $ref: '#/components/schemas/Properties'
         flags:

@@ -745,6 +745,10 @@ public class JsonGenTypes
          */
         public @Nullable Long definition_size_kib;
         public @Nullable Long allocated_size_kib;
+        /**
+         * Size of the device of the volume in KiB, as reported by the satellite. Not set as long as the satellite
+         * has not reported it.
+         */
         public @Nullable Long usable_size_kib;
         public Map<String, String> props = Collections.emptyMap();
         public List<String> flags = Collections.emptyList();

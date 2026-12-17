@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- REST: `usable_size_kib` of the volumes in resource and volume lists was documented, but never returned
 - Satellite: Find block devices by device number when their names are absent from sysfs, fixing storage pool I/O
   sizes without udev; publish no partial or default values when a queue-limit read fails (GitHub #593, #604)
 - BalanceResourcesTask: re-checks each planned deletion right before it runs, so a resource that changed in the
