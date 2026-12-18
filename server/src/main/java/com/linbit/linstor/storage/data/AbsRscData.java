@@ -25,6 +25,8 @@ import jakarta.inject.Provider;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -82,7 +84,7 @@ public abstract class AbsRscData<RSC extends AbsResource<RSC>, VLM_TYPE extends 
         suspend = transObjFactory.createTransactionSimpleObject(this, false, dbDriverRef.getSuspendDriver());
         ignoreReasons = transObjFactory.createTransactionSimpleObject(
             this,
-            EnumSet.noneOf(LayerIgnoreReason.class),
+            Collections.emptySet(),
             null
         );
 
@@ -244,25 +246,63 @@ public abstract class AbsRscData<RSC extends AbsResource<RSC>, VLM_TYPE extends 
     @Override
     public Set<LayerIgnoreReason> getIgnoreReasons()
     {
-        return ignoreReasons.get();
+        return Collections.unmodifiableSet(ignoreReasons.get());
     }
 
     @Override
-    public boolean addAllIgnoreReasons(Set<LayerIgnoreReason> ignoreReasonsRef)
+    public boolean addAllIgnoreReasons(Set<LayerIgnoreReason> ignoreReasonsRef) throws DatabaseException
     {
-        return ignoreReasons.get().addAll(ignoreReasonsRef);
+        return addIgnoreReasonsCollection(ignoreReasonsRef);
     }
 
     @Override
     public boolean addIgnoreReasons(LayerIgnoreReason... ignoreReasonsRef) throws DatabaseException
     {
-        return ignoreReasons.get().addAll(Arrays.asList(ignoreReasonsRef));
+        return addIgnoreReasonsCollection(Arrays.asList(ignoreReasonsRef));
+    }
+
+    private boolean addIgnoreReasonsCollection(Collection<LayerIgnoreReason> ignoreReasonsRef)
+        throws DatabaseException
+    {
+        boolean changed = false;
+        if (!ignoreReasonsRef.isEmpty())
+        {
+            Set<LayerIgnoreReason> current = ignoreReasons.get();
+            EnumSet<LayerIgnoreReason> updated = current.isEmpty() ?
+                EnumSet.noneOf(LayerIgnoreReason.class) :
+                EnumSet.copyOf(current);
+            changed = updated.addAll(ignoreReasonsRef);
+            if (changed)
+            {
+                ignoreReasons.set(Collections.unmodifiableSet(updated));
+            }
+        }
+        return changed;
     }
 
     @Override
     public void clearIgnoreReasons() throws DatabaseException
     {
-        ignoreReasons.get().clear();
+        if (!ignoreReasons.get().isEmpty())
+        {
+            ignoreReasons.set(Collections.emptySet());
+        }
+    }
+
+    @Override
+    public void resetIgnoreReasonsTo(Set<LayerIgnoreReason> ignoreReasonsRef) throws DatabaseException
+    {
+        if (!ignoreReasons.get().equals(ignoreReasonsRef))
+        {
+            if (ignoreReasonsRef.isEmpty())
+            {
+                ignoreReasons.set(Collections.emptySet());
+            }
+            else
+            {
+                ignoreReasons.set(Collections.unmodifiableSet(EnumSet.copyOf(ignoreReasonsRef)));
+            }
+        }
     }
 
     @Override

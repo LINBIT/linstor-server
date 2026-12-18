@@ -42,9 +42,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Singleton
@@ -526,10 +528,44 @@ public class CtrlRscLayerDataFactory
 
     public boolean recalculateVolatileRscData(Resource rscRef) throws DatabaseException
     {
+        boolean changed = false;
         AbsRscLayerObject<Resource> rscData = rscRef.getLayerData();
-        List<DeviceLayerKind> layerStack = getLayerStack(rscRef);
-        clearIgnoreReasonsRec(rscData);
-        return recalculateVolatileRscDataRec(rscData, layerStack, new LayerPayload());
+        if (rscData != null)
+        {
+            List<DeviceLayerKind> layerStack = getLayerStack(rscRef);
+            IdentityHashMap<AbsRscLayerObject<Resource>, Set<LayerIgnoreReason>> previousIgnoreReasons =
+                new IdentityHashMap<>();
+            collectIgnoreReasonsRec(rscData, previousIgnoreReasons);
+            clearIgnoreReasonsRec(rscData);
+            recalculateVolatileRscDataRec(rscData, layerStack, new LayerPayload());
+            changed = haveIgnoreReasonsChangedRec(rscData, previousIgnoreReasons);
+        }
+        return changed;
+    }
+
+    private void collectIgnoreReasonsRec(
+        AbsRscLayerObject<Resource> rscDataRef,
+        IdentityHashMap<AbsRscLayerObject<Resource>, Set<LayerIgnoreReason>> collectorRef
+    )
+    {
+        collectorRef.put(rscDataRef, rscDataRef.getIgnoreReasons());
+        for (AbsRscLayerObject<Resource> child : rscDataRef.getChildren())
+        {
+            collectIgnoreReasonsRec(child, collectorRef);
+        }
+    }
+
+    private boolean haveIgnoreReasonsChangedRec(
+        AbsRscLayerObject<Resource> rscDataRef,
+        IdentityHashMap<AbsRscLayerObject<Resource>, Set<LayerIgnoreReason>> previousRef
+    )
+    {
+        boolean changed = !Objects.equals(previousRef.get(rscDataRef), rscDataRef.getIgnoreReasons());
+        for (AbsRscLayerObject<Resource> child : rscDataRef.getChildren())
+        {
+            changed |= haveIgnoreReasonsChangedRec(child, previousRef);
+        }
+        return changed;
     }
 
     @SuppressWarnings("unchecked")
@@ -541,9 +577,12 @@ public class CtrlRscLayerDataFactory
         throws DatabaseException
     {
         AbsRscLayerHelper<RSC_LO, ?, ?, ?> layerHelper = getLayerHelperByKind(rscDataRef.getLayerKind());
-        layerHelper.recalculateVolatilePropertiesImpl((RSC_LO) rscDataRef, layerStackRef, layerPayloadRef);
+        boolean changed = layerHelper.recalculateVolatilePropertiesImpl(
+            (RSC_LO) rscDataRef,
+            layerStackRef,
+            layerPayloadRef
+        );
 
-        boolean changed = false;
         for (AbsRscLayerObject<Resource> child : rscDataRef.getChildren())
         {
             changed |= recalculateVolatileRscDataRec(child, layerStackRef, layerPayloadRef);

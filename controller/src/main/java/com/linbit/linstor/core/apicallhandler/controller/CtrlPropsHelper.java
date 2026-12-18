@@ -586,8 +586,8 @@ public class CtrlPropsHelper
             @Nullable Props namespace = props.getNamespace(deleteNamespace);
             if (namespace != null)
             {
-                Set<String> keySet = namespace.keySet();
-                for (String key : keySet)
+                Map<String, String> oldEntries = new HashMap<>(namespace.map());
+                for (String key : oldEntries.keySet())
                 {
                     boolean isPropWhitelisted = propsWhiteList.isAllowed(linstorObj, ignoredKeys, key, null, false);
                     if (!isPropWhitelisted)
@@ -604,6 +604,20 @@ public class CtrlPropsHelper
                 if (props.removeNamespace(deleteNamespace))
                 {
                     propsModified = true;
+                    for (Entry<String, String> entry : oldEntries.entrySet())
+                    {
+                        String key = entry.getKey();
+                        PropertyChangedListener listener = propsChangedListenersRef.get(key);
+                        if (listener != null)
+                        {
+                            listener.changed(key, null, entry.getValue());
+                        }
+                        if (key.equalsIgnoreCase(
+                            ApiConsts.NAMESPC_DRBD_RESOURCE_OPTIONS + "/" + InternalApiConsts.KEY_DRBD_QUORUM))
+                        {
+                            props.removeProp(ApiConsts.KEY_QUORUM_SET_BY, ApiConsts.NAMESPC_INTERNAL_DRBD);
+                        }
+                    }
                 }
             }
             // else, noop
