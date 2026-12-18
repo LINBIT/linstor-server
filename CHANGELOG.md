@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sizes without udev; publish no partial or default values when a queue-limit read fails (GitHub #593, #604)
 - BalanceResourcesTask: re-checks each planned deletion right before it runs, so a resource that changed in the
   meantime no longer blocks the rest of the run and the following runs
+- Satellite: `auth.json` is replaced atomically when the auth token changes, so clients never read an empty or
+  partial file
 
 ## [1.36.0-rc.1] - 2026-12-15
 
