@@ -2294,16 +2294,17 @@ paths:
         resource-definition itself or any of its snapshots.
 
         If `delete_empty_resource_definition` is set, the resource-definition is deleted as
-        well when it has neither resources nor snapshots left after the truncate. The check
-        and the resource-definition deletion are performed atomically, so a concurrently
-        created resource or snapshot keeps the resource-definition.
+        well unless it has snapshots. Without snapshots it is marked for deletion together
+        with its resources, so it is also deleted if a satellite is offline and the
+        resources can only be removed once it reconnects. With snapshots it is only deleted
+        if it has neither resources nor snapshots left after the truncate.
       parameters:
         - in: query
           name: delete_empty_resource_definition
           description: |
-            If true, also delete the resource-definition when it has neither resources nor
-            snapshots left after its resources have been deleted. The check and the
-            resource-definition deletion are performed atomically.
+            If true, also delete the resource-definition unless it has snapshots. If a
+            satellite is offline, the resource-definition stays in DELETING until its
+            resources have been removed.
           schema:
             type: boolean
             default: false

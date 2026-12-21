@@ -103,10 +103,17 @@ public class CtrlRscDfnDeleteApiCallHandler implements CtrlSatelliteConnectionLi
      * Deletes all {@link Resource}s of the given {@link ResourceDefinition} ("truncate") without
      * removing the resource definition itself or any of its snapshots.
      *
-     * <p>If {@code deleteEmptyRscDfn} is set, the resource definition is deleted as well when it
-     * has neither resources nor snapshots left after the truncate, with the same atomic emptiness
-     * check as {@link #deleteResourceDefinitionIfEmpty(ResourceName)}. A resource or snapshot
-     * created while the resources are being deleted keeps the resource definition.
+     * <p>If {@code deleteEmptyRscDfn} is set, the resource definition is deleted as well unless it
+     * has snapshots:
+     * <ul>
+     * <li>Without snapshots, the resource definition is marked for deletion together with its
+     * resources, as {@link #deleteResourceDefinition(String)} does. That mark is persisted, so the
+     * resource definition is also deleted when the truncate has to wait for an offline
+     * satellite.</li>
+     * <li>With snapshots, the resource definition is only deleted if it has neither resources nor
+     * snapshots left after the truncate, with the same atomic emptiness check as
+     * {@link #deleteResourceDefinitionIfEmpty(ResourceName)}.</li>
+     * </ul>
      */
     public Flux<ApiCallRc> truncateResourceDefinition(String rscNameStr, boolean deleteEmptyRscDfn)
     {
@@ -141,11 +148,22 @@ public class CtrlRscDfnDeleteApiCallHandler implements CtrlSatelliteConnectionLi
             ));
         }
 
-        Flux<ApiCallRc> flux = ctrlRscDfnTruncateApiCallHandler.truncateRscDfnInTransaction(rscDfn.getName(), false)
-            .onErrorResume(CtrlResponseUtils.DelayedApiRcException.class, ignored -> Flux.empty());
-        if (deleteEmptyRscDfn)
+        Flux<ApiCallRc> flux;
+        if (deleteEmptyRscDfn && !hasSnapshotsPrivileged(rscDfn))
         {
-            flux = flux.concatWith(deleteResourceDefinitionIfEmpty(rscDfn.getName()));
+            // Nothing keeps the resource definition once its resources are gone. Checking for that only once after
+            // the truncate would miss resources that are still waiting for an offline satellite, and nothing would
+            // delete the resource definition after that satellite reconnected.
+            flux = deleteResourceDefinitionInTransaction(rscNameRef);
+        }
+        else
+        {
+            flux = ctrlRscDfnTruncateApiCallHandler.truncateRscDfnInTransaction(rscDfn.getName(), false)
+                .onErrorResume(CtrlResponseUtils.DelayedApiRcException.class, ignored -> Flux.empty());
+            if (deleteEmptyRscDfn)
+            {
+                flux = flux.concatWith(deleteResourceDefinitionIfEmpty(rscDfn.getName()));
+            }
         }
         return flux;
     }

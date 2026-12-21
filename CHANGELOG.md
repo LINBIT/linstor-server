@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   partial file
 - Deleting a volume definition while a satellite is offline no longer leaves the storage volume behind on that node;
   the volume definition stays in DELETING until the satellite has removed it
+- `resource-definition truncate --delete-empty-resource-definition` no longer leaves an empty resource definition
+  behind when a satellite is offline; without snapshots it is deleted once that satellite has removed its resource
 
 ## [1.36.0-rc.1] - 2026-12-15
 
