@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   behind when a satellite is offline; without snapshots it is deleted once that satellite has removed its resource
 - LUKS: deleting a volume failed on satellites with uutils coreutils (e.g. Ubuntu 26.04), and the retried deletion
   removed the volume without erasing its keys
+- Backup shipping was refused on satellites with uutils coreutils (e.g. Ubuntu 26.04), whose `timeout` was not
+  recognized
 
 ## [1.36.0-rc.1] - 2026-12-15
 

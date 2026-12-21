@@ -78,8 +78,9 @@ public class StltExtToolsChecker
     private static final Pattern QEMU_IMG_VERSION_PATTERN = Pattern.compile(
         "qemu-img version (\\d+)\\.(\\d+)(?:\\.(\\d+))?"
     );
+    // "timeout (GNU coreutils) 9.7" or, e.g. since Ubuntu 25.10, "timeout (uutils coreutils) 0.10.0"
     private static final Pattern COREUTILS_VERSION_PATTERN = Pattern.compile(
-        "timeout \\(GNU coreutils\\) (\\d+)\\.(\\d+)"
+        "timeout \\((?:GNU|uutils) coreutils\\) (\\d+)\\.(\\d+)"
     );
     private static final Pattern UDEVADM_VERSION_PATTERN = Pattern.compile("(\\d+)");
     private static final Pattern LSSCSI_VERSION_PATTERN = Pattern.compile("(?:version: )?(\\d+)\\.(\\d+)");

@@ -266,6 +266,29 @@ public class StltExtToolsCheckerTest
     }
 
     @Test
+    public void uutilsTimeoutIsSupported()
+    {
+        registerAllToolsPresent();
+        // e.g. Ubuntu 26.04, where the uutils coreutils replace the GNU coreutils
+        expect(0, "timeout (uutils coreutils) 0.10.0\n", "", CMD_TIMEOUT);
+
+        Map<ExtTools, ExtToolsInfo> tools = checker.getExternalTools(true);
+
+        assertVersion(tools, ExtTools.COREUTILS_LINUX, 0, 10, null);
+    }
+
+    @Test
+    public void unknownTimeoutImplementationIsNotSupported()
+    {
+        registerAllToolsPresent();
+        expect(0, "timeout (some coreutils) 1.2\n", "", CMD_TIMEOUT);
+
+        Map<ExtTools, ExtToolsInfo> tools = checker.getExternalTools(true);
+
+        assertNotSupported(tools, ExtTools.COREUTILS_LINUX);
+    }
+
+    @Test
     public void allToolsMissingReportsNotSupported()
     {
         registerAllToolsMissing();

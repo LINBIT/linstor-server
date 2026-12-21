@@ -375,13 +375,26 @@ public class BackupNodeFinder
             if (deviceProviderKind.isBackupShippingSupported())
             {
                 ExtToolsManager extToolsManager = rsc.getNode().getPeer().getExtToolsManager();
+                /*
+                 * The shipping daemons are started with "timeout 0", which GNU coreutils document since 8.5 (commit
+                 * c403c31e8806b732e1164ef4a206b0eab71bca95). That version used to be required here.
+                 *
+                 * Some distributions (e.g. Ubuntu 26.04) replaced the GNU coreutils with the uutils coreutils, which
+                 * have their own version numbers: "timeout --version" prints "timeout (uutils coreutils) 0.10.0"
+                 * there, so the satellite reports COREUTILS_LINUX in version 0.10. Its "timeout 0" works, but a
+                 * check for "at least 8.5" would reject it, and the reported version does not tell the controller
+                 * which of the two implementations it belongs to.
+                 *
+                 * Therefore only require that the satellite found a "timeout" it knows, without a minimum version.
+                 * GNU coreutils 8.5 are from 2010, every distribution a satellite runs on has a newer version.
+                 */
                 errors.addEntry(
                     getErrorRcIfNotSupported(
                         deviceProviderKind,
                         extToolsManager,
                         ExtTools.COREUTILS_LINUX,
                         "timeout from coreutils",
-                        new ExtToolsInfo.Version(8, 5) // coreutils commit c403c31e8806b732e1164ef4a206b0eab71bca95
+                        null
                     )
                 );
                 if (deviceProviderKind.equals(DeviceProviderKind.LVM_THIN))
