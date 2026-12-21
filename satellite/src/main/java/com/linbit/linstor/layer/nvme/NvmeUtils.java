@@ -294,8 +294,12 @@ public class NvmeUtils
         {
             if (nvmeRscData.isSpdk())
             {
-                SpdkCommands<?> spdkCommands = getSpdkCommands(nvmeRscData);
-                spdkCommands.nvmfDeleteSubsystem(subsystemName);
+                // A legacy zero-volume NVMe resource has no SPDK volume to resolve a provider from.
+                if (!nvmeRscData.getVlmLayerObjects().isEmpty())
+                {
+                    SpdkCommands<?> spdkCommands = getSpdkCommands(nvmeRscData);
+                    spdkCommands.nvmfDeleteSubsystem(subsystemName);
+                }
             }
             else
             {
@@ -537,7 +541,7 @@ public class NvmeUtils
         errorReporter.logDebug("NVMe: checking if subsystem " + subsystemName + " exists.");
 
         boolean isConfigured = false;
-        if (nvmeRscData.isSpdk())
+        if (nvmeRscData.isSpdk() && !nvmeRscData.getVlmLayerObjects().isEmpty())
         {
             try
             {
@@ -1103,18 +1107,24 @@ public class NvmeUtils
         );
 
         boolean isSpdk = true;
+        boolean hasSpdkVolume = false;
         for (AbsRscLayerObject<Resource> storageRsc : storageResources)
         {
             for (VlmProviderObject<Resource> vlmData : storageRsc.getVlmLayerObjects().values())
             {
-                if (!(vlmData instanceof SpdkData))
+                if (vlmData instanceof SpdkData)
+                {
+                    hasSpdkVolume = true;
+                }
+                else
                 {
                     isSpdk = false;
                     break;
                 }
             }
         }
-        return isSpdk;
+        // A resource without any volume (legacy empty NVMe layer) has no SPDK provider to talk to.
+        return isSpdk && hasSpdkVolume;
     }
 
     /**
