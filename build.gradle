@@ -182,12 +182,12 @@ project(':server') {
                 dep.exclude group: 'io.fabric8', module: "kubernetes-model-$apiGroup"
             }
         }
-        api('io.fabric8:kubernetes-client:7.9.0') {
+        api('io.fabric8:kubernetes-client:7.9.1') {
             excludeUnusedK8sModels(it)
             exclude group: 'io.fabric8', module: 'kubernetes-httpclient-vertx'
         }
         // depends on kubernetes-client-api, so it needs the same model exclusions
-        api('io.fabric8:kubernetes-httpclient-jdk:7.9.0') {
+        api('io.fabric8:kubernetes-httpclient-jdk:7.9.1') {
             excludeUnusedK8sModels(it)
         }
 
