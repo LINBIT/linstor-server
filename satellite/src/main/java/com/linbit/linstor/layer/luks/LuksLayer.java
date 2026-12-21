@@ -206,12 +206,9 @@ public class LuksLayer implements DeviceLayer
 
         for (LuksVlmData<Resource> vlmData : luksRscData.getVlmLayerObjects().values())
         {
-            boolean deleteVlm = deleteRsc ||
-                ((Volume) vlmData.getVolume()).getFlags()
-                    .isSomeSet(
-                        Volume.Flags.DELETE,
-                        Volume.Flags.CLONING
-                    );
+            StateFlags<Volume.Flags> vlmFlags = ((Volume) vlmData.getVolume()).getFlags();
+            // a volume that is being cloned is handled like a deleted one: it must not be (or stay) opened
+            boolean deleteVlm = deleteRsc || vlmFlags.isSomeSet(Volume.Flags.DELETE, Volume.Flags.CLONING);
             vlmData.setDataDevice(vlmData.getSingleChild().getDevicePath());
 
             @Nullable byte[] decryptedPassphrase = vlmData.getDecryptedPassword();
@@ -223,20 +220,36 @@ public class LuksLayer implements DeviceLayer
                  */
                 String identifier = getIdentifier(vlmData);
 
-                if (cryptSetup.isOpen(identifier))
+                boolean wasOpen = cryptSetup.isOpen(identifier);
+                if (wasOpen)
                 {
                     cryptSetup.closeLuksDevice(identifier);
                     vlmData.setOpened(false);
                     vlmData.setExists(false);
+                }
 
-                    if (deleteVlm && !allStorageChildrenZfs(luksRscData))
+                if (deleteVlm && !allStorageChildrenZfs(luksRscData))
+                {
+                    /*
+                     * Not only erase the keyslots right after closing the device: if erasing failed, the device is
+                     * already closed when the deletion is retried, and the backing device would get deleted with
+                     * its keyslots still intact.
+                     *
+                     * The keyslots of a volume that is being cloned were just copied from the clone's source and
+                     * must be kept. The backing device of an inactive resource might be in use by another node
+                     * (shared storage pool).
+                     */
+                    boolean deleteBackingDevice = deleteRsc || vlmFlags.isSet(Volume.Flags.DELETE);
+                    @Nullable String dataDevice = vlmData.getDataDevice();
+                    if (deleteBackingDevice && (wasOpen || !deactivateRsc) && dataDevice != null &&
+                        cryptSetup.hasLuksFormat(dataDevice))
                     {
-                        cryptSetup.deleteHeaders(vlmData.getDataDevice());
+                        cryptSetup.eraseKeyslots(dataDevice);
                     }
-                    else
-                    {
-                        vlmData.setDevicePath(null);
-                    }
+                }
+                else if (wasOpen)
+                {
+                    vlmData.setDevicePath(null);
                 }
             }
             else

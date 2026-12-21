@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - REST: volumes in resource and volume lists now also return their volume definition size (`definition_size_kib`)
+- LUKS: the keys of a deleted volume are erased with `cryptsetup luksErase` instead of overwriting the first 16 MiB
+  of its backing device with `shred`
 
 ### Fixed
 
@@ -25,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the volume definition stays in DELETING until the satellite has removed it
 - `resource-definition truncate --delete-empty-resource-definition` no longer leaves an empty resource definition
   behind when a satellite is offline; without snapshots it is deleted once that satellite has removed its resource
+- LUKS: deleting a volume failed on satellites with uutils coreutils (e.g. Ubuntu 26.04), and the retried deletion
+  removed the volume without erasing its keys
 
 ## [1.36.0-rc.1] - 2026-12-15
 

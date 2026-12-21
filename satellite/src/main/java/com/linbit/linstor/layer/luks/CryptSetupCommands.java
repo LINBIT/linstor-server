@@ -232,7 +232,14 @@ public class CryptSetupCommands implements Luks
         }
     }
 
-    public void deleteHeaders(String backingDeviceRef) throws StorageException
+    /**
+     * Erases all keyslots of the given LUKS device ("{@code cryptsetup -q luksErase backingDevice}"). Without a
+     * keyslot the volume key cannot be recovered, which makes the encrypted data permanently inaccessible.
+     *
+     * The LUKS header itself is kept, i.e. the device is still recognized as a LUKS device afterwards. The command
+     * fails if the device has no LUKS header, and succeeds if the keyslots are already erased.
+     */
+    public void eraseKeyslots(String backingDeviceRef) throws StorageException
     {
         try
         {
@@ -245,43 +252,49 @@ public class CryptSetupCommands implements Luks
             );
 
             OutputData outputData = extCommand.exec(
-                "shred",
-                "-n", "1",
-                "-s", "16M", // luks might only have 2M large headers, but we do not care. better safe than sorry :)
-                "-z",
+                CRYPTSETUP,
+                "-q", // do not ask for confirmation
+                "luksErase",
                 backingDeviceRef
             );
             ExtCmdUtils.checkExitCode(
                 outputData,
                 StorageException::new,
-                "Failed to erase LUKS headers from device '" + backingDeviceRef + "'"
+                "Failed to erase LUKS keyslots of device '" + backingDeviceRef + "'"
             );
         }
         catch (IOException ioExc)
         {
             throw new StorageException(
-                "Failed to erase LUKS headers from device '" + backingDeviceRef + "'",
+                "Failed to erase LUKS keyslots of device '" + backingDeviceRef + "'",
                 ioExc
             );
         }
         catch (ChildProcessTimeoutException exc)
         {
             throw new StorageException(
-                "Erasing LUKS headers from device '" + backingDeviceRef + "' timed out",
+                "Erasing LUKS keyslots of device '" + backingDeviceRef + "' timed out",
                 exc
             );
         }
     }
 
-
     public boolean hasLuksFormat(LuksVlmData<Resource> vlmData) throws StorageException
+    {
+        return hasLuksFormat(vlmData.getDataDevice());
+    }
+
+    /**
+     * Returns true if the given device exists and has a LUKS header ("{@code cryptsetup isLuks device}").
+     */
+    public boolean hasLuksFormat(String device) throws StorageException
     {
         boolean hasLuks = false;
 
         ExtCmd extCmd = extCmdFactory.create();
         try
         {
-            OutputData outputData = extCmd.exec(CRYPTSETUP, "isLuks", vlmData.getDataDevice());
+            OutputData outputData = extCmd.exec(CRYPTSETUP, "isLuks", device);
 
             hasLuks = outputData.exitCode == 0;
         }
