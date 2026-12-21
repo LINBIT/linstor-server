@@ -57,6 +57,14 @@ import static com.linbit.utils.StringUtils.firstLetterCaps;
 @Singleton
 public class CtrlVlmDfnDeleteApiCallHandler implements CtrlSatelliteConnectionListener
 {
+    /**
+     * Reports an offline satellite only as a warning, but as a Flux.error, so that the steps following the satellite
+     * update do not run.
+     */
+    private static final NotConnectedHandler NOT_CONNECTED_ABORT = nodeName -> Flux.error(
+        new ApiRcException(ResponseUtils.makeNotConnectedWarning(nodeName))
+    );
+
     private final ErrorReporter errorReporter;
     private final ScopeRunner scopeRunner;
     private final CtrlTransactionHelper ctrlTransactionHelper;
@@ -206,14 +214,11 @@ public class CtrlVlmDfnDeleteApiCallHandler implements CtrlSatelliteConnectionLi
         );
 
         Flux<ApiCallRc> updateResponses = Flux.empty();
-        NotConnectedHandler notConnectedHandler = nodeName -> Flux.error(
-            new ApiRcException(ResponseUtils.makeNotConnectedWarning(nodeName))
-        );
         // TODO re really need an atomic updater...
         for (SnapshotDefinition snapDfnToUpdate : handleZfsRenameIfNeeded)
         {
             updateResponses = updateResponses.concatWith(
-                ctrlSatelliteUpdateCaller.updateSatellites(snapDfnToUpdate, notConnectedHandler)
+                ctrlSatelliteUpdateCaller.updateSatellites(snapDfnToUpdate, NOT_CONNECTED_ABORT)
                     .transform(
                         updateResponse -> CtrlResponseUtils.combineResponses(
                             errorReporter,
@@ -256,7 +261,14 @@ public class CtrlVlmDfnDeleteApiCallHandler implements CtrlSatelliteConnectionLi
         else
         {
             Flux<ApiCallRc> deleteDataFlux = deleteData(rscName, vlmNr);
-            flux = ctrlSatelliteUpdateCaller.updateSatellites(vlmDfn.getResourceDefinition(), deleteDataFlux)
+            flux = ctrlSatelliteUpdateCaller.updateSatellites(
+                vlmDfn.getResourceDefinition(),
+                // The volume definition and its volumes have to stay in the database until every satellite has
+                // deleted the volume. A satellite that is offline now would otherwise get its resource without the
+                // volume when it reconnects and would never remove the backing storage volume.
+                NOT_CONNECTED_ABORT,
+                deleteDataFlux
+            )
                 .transform(updateResponses -> CtrlResponseUtils.combineResponses(
                     errorReporter,
                     updateResponses,

@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meantime no longer blocks the rest of the run and the following runs
 - Satellite: `auth.json` is replaced atomically when the auth token changes, so clients never read an empty or
   partial file
+- Deleting a volume definition while a satellite is offline no longer leaves the storage volume behind on that node;
+  the volume definition stays in DELETING until the satellite has removed it
 
 ## [1.36.0-rc.1] - 2026-12-15
 

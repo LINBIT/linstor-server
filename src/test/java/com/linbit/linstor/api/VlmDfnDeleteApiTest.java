@@ -2,8 +2,10 @@ package com.linbit.linstor.api;
 
 import com.linbit.linstor.api.utils.AbsApiCallTester;
 import com.linbit.linstor.core.ApiTestBase;
+import com.linbit.linstor.core.apicallhandler.controller.CtrlRscApiCallHandler;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlRscCrtApiHelper;
 import com.linbit.linstor.core.apicallhandler.controller.CtrlVlmDfnDeleteApiCallHandler;
+import com.linbit.linstor.core.apicallhandler.response.ApiOperation;
 import com.linbit.linstor.core.identifier.NodeName;
 import com.linbit.linstor.core.identifier.ResourceName;
 import com.linbit.linstor.core.identifier.SharedStorPoolName;
@@ -29,6 +31,7 @@ import jakarta.inject.Provider;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
@@ -36,6 +39,7 @@ import java.util.TreeMap;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.Mock;
+import reactor.core.publisher.Flux;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -217,27 +221,81 @@ public class VlmDfnDeleteApiTest extends ApiTestBase
         setSatelliteOnline(mockSatelliteA, false);
         setSatelliteOnline(mockSatelliteB, false);
 
-        // characterization: unlike resource deletion, volume definition deletion does not wait for
-        // the satellites to confirm the undeploy; the offline satellites merely produce warnings and
-        // the volume definition is removed from the database right away
+        // the offline satellites only produce warnings, but the volume definition and its volumes have to stay in
+        // the database (marked for deletion) until the satellites have deleted the volume
         evaluateTest(
             new DeleteVlmDfnCall(
                 // volume definition marked for deletion
                 ApiConsts.DELETED,
                 // updated resync-after entries (auto helper)
                 ApiConsts.MASK_INFO,
-                // satellite A is offline, still reported as deleted
+                // satellite A is offline
                 ApiConsts.WARN_NOT_CONNECTED,
-                ApiConsts.MODIFIED,
-                // satellite B is offline, still reported as deleted
-                ApiConsts.WARN_NOT_CONNECTED,
-                ApiConsts.MODIFIED,
-                // volume definition deleted
-                ApiConsts.DELETED
+                // satellite B is offline
+                ApiConsts.WARN_NOT_CONNECTED
             )
         );
 
+        assertVlmDfnMarkedForDeletion(testNodeA, testNodeB);
+    }
+
+    @Test
+    public void delWithOneOfflineSatellite() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A);
+        createResourceOnNode(TEST_NODE_B);
+
+        setSatelliteOnline(mockSatelliteB, false);
+
+        ApiCallRc rc = new DeleteVlmDfnCall().executeApiCall();
+
+        assertThat(rc.stream().map(ApiCallRc.RcEntry::getReturnCode))
+            .anyMatch(retCode -> (retCode & ApiConsts.WARN_NOT_CONNECTED) == ApiConsts.WARN_NOT_CONNECTED)
+            .noneMatch(retCode -> (retCode & ApiConsts.MASK_ERROR) == ApiConsts.MASK_ERROR);
+        // the online satellite alone is not enough to delete the volume definition
+        assertVlmDfnMarkedForDeletion(testNodeA, testNodeB);
+    }
+
+    @Test
+    public void reconnectResumesDeleteMarkedVlmDfn() throws Exception
+    {
+        createResourceOnNode(TEST_NODE_A);
+        createResourceOnNode(TEST_NODE_B);
+
+        setSatelliteOnline(mockSatelliteB, false);
+
+        evaluateTest(new DeleteVlmDfnCall(), false);
+        assertVlmDfnMarkedForDeletion(testNodeA, testNodeB);
+
+        // satellite reconnects and processes updates again
+        setSatelliteOnline(mockSatelliteB, true);
+
+        Collection<Flux<ApiCallRc>> fluxes = vlmDfnDeleteApiCallHandlerProvider.get().resourceDefinitionConnected(
+            testRscDfn,
+            CtrlRscApiCallHandler.makeRscContext(ApiOperation.makeDeleteOperation(), TEST_NODE_B, TEST_RSC_NAME)
+        );
+        assertThat(fluxes).isNotEmpty();
+        for (Flux<ApiCallRc> flux : fluxes)
+        {
+            collect(flux);
+        }
+
         assertThat(getVlmDfn()).isNull();
+        assertThat(testNodeA.getResource(testRscName).getVolume(testVlmNr)).isNull();
+        assertThat(testNodeB.getResource(testRscName).getVolume(testVlmNr)).isNull();
+    }
+
+    private void assertVlmDfnMarkedForDeletion(Node... nodes) throws Exception
+    {
+        VolumeDefinition vlmDfn = getVlmDfn();
+        assertThat(vlmDfn).isNotNull();
+        assertThat(vlmDfn.getFlags().isSet(VolumeDefinition.Flags.DELETE)).isTrue();
+        for (Node node : nodes)
+        {
+            Volume vlm = node.getResource(testRscName).getVolume(testVlmNr);
+            assertThat(vlm).isNotNull();
+            assertThat(vlm.getFlags().isSet(Volume.Flags.DELETE)).isTrue();
+        }
     }
 
     @Test
