@@ -77,7 +77,11 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
     private final ResourceDefinitionRepository rscDfnRepo;
 
     private final SortedSet<AutoDiskfulConfig> configSet = new TreeSet<>();
-    private final TreeMap<Resource, AutoDiskfulConfig> configSetByRsc = new TreeMap<>();
+    /*
+     * Keyed by node and resource name rather than by Resource: a Resource deleted while queued must stay
+     * comparable, otherwise every later lookup throws AccessToDeletedDataException and the task stops for good.
+     */
+    private final TreeMap<Resource.ResourceKey, AutoDiskfulConfig> configSetByRsc = new TreeMap<>();
 
     private final LinStorScope linstorScope;
 
@@ -152,15 +156,16 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                 @Nullable Long toggleDiskAfter = isPrimary != null && isPrimary ?
                     getToggleDiskAfterMs(autoDiskful) :
                     null;
+                Resource.ResourceKey rscKey = new Resource.ResourceKey(rsc);
                 synchronized (configSet)
                 {
-                    AutoDiskfulConfig cfg = configSetByRsc.get(rsc);
+                    AutoDiskfulConfig cfg = configSetByRsc.get(rscKey);
                     if (toggleDiskAfter == null)
                     {
                         if (cfg != null)
                         {
                             configSet.remove(cfg);
-                            configSetByRsc.remove(rsc);
+                            configSetByRsc.remove(rscKey);
                             errorReporter.logTrace(
                                 "Removed %s to autoDiskfulTask",
                                 CtrlRscApiCallHandler.getRscDescription(rsc)
@@ -189,7 +194,7 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                         {
                             cfg = new AutoDiskfulConfig(System.currentTimeMillis(), rsc, toggleDiskAfter);
                             configSet.add(cfg);
-                            configSetByRsc.put(rsc, cfg);
+                            configSetByRsc.put(rscKey, cfg);
                             errorReporter.logTrace(
                                 "Added %s to autoDiskfulTask in %dms",
                                 CtrlRscApiCallHandler.getRscDescription(rsc),
@@ -204,7 +209,7 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                 // make sure to delete the no-longer diskless resource if we had it in our sets
                 synchronized (configSet)
                 {
-                    AutoDiskfulConfig cfg = configSetByRsc.remove(rsc);
+                    AutoDiskfulConfig cfg = configSetByRsc.remove(new Resource.ResourceKey(rsc));
                     if (cfg != null)
                     {
                         configSet.remove(cfg);
@@ -297,7 +302,7 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
                 if (toggleDiskAt <= now)
                 {
                     cfgsToExecute.add(cfg);
-                    configSetByRsc.remove(cfg.rsc);
+                    configSetByRsc.remove(cfg.rscKey);
                     cfgIt.remove();
                 }
                 else
@@ -311,6 +316,11 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
         for (AutoDiskfulConfig cfg : cfgsToExecute)
         {
             Resource rsc = cfg.rsc;
+            if (rsc.isDeleted())
+            {
+                errorReporter.logTrace("Skipping %s for autoDiskfulTask as it was deleted", cfg.rscKey);
+                continue;
+            }
             StateFlags<Resource.Flags> rscFlags = rsc.getStateFlags();
             if (
                 rscFlags.isSet(Resource.Flags.DRBD_DISKLESS) &&
@@ -507,12 +517,14 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
     {
         final long disklessPrimarySince;
         final Resource rsc;
+        final Resource.ResourceKey rscKey;
         long toggleDiskAfter;
 
         AutoDiskfulConfig(long disklessPrimarySinceRef, Resource rscRef, long toggleDiskAfterRef)
         {
             disklessPrimarySince = disklessPrimarySinceRef;
             rsc = rscRef;
+            rscKey = new Resource.ResourceKey(rscRef);
             toggleDiskAfter = toggleDiskAfterRef;
         }
 
@@ -525,7 +537,7 @@ public class AutoDiskfulTask implements TaskScheduleService.Task
             );
             if (cmp == 0)
             {
-                cmp = rsc.compareTo(other.rsc);
+                cmp = rscKey.compareTo(other.rscKey);
             }
             return cmp;
         }
