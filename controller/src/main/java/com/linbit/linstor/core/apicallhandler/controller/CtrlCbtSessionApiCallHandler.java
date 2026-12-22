@@ -421,7 +421,8 @@ public class CtrlCbtSessionApiCallHandler
     {
         @Nullable IdleCbtSession ret = null;
         @Nullable ResourceDefinition tmpRscDfn = ctrlApiDataLoader.loadRscDfnOrNull(tmpRscName);
-        long idleMs = getIdleMs(tmpRscName, tmpRscDfn);
+        touchIfInUse(tmpRscName, tmpRscDfn);
+        long idleMs = activityTracker.getIdleMs(tmpRscName);
         long timeoutMs = getIdleTimeoutMs(snapDfn.getResourceDefinition());
         if (timeoutMs > 0 && idleMs >= timeoutMs)
         {
@@ -440,10 +441,9 @@ public class CtrlCbtSessionApiCallHandler
     }
 
     /**
-     * Returns for how many milliseconds the session is idle. A session that is in use in a way only the resource
-     * states tell (see the class comment) is noted as active first.
+     * Notes the session as active if it is in use in a way only the resource states tell (see the class comment).
      */
-    private long getIdleMs(ResourceName tmpRscName, @Nullable ResourceDefinition tmpRscDfn)
+    private void touchIfInUse(ResourceName tmpRscName, @Nullable ResourceDefinition tmpRscDfn)
     {
         boolean inUse = false;
         if (tmpRscDfn != null)
@@ -455,17 +455,10 @@ public class CtrlCbtSessionApiCallHandler
             }
             inUse = inUse || tmpRscDfn.anyResourceInUseOrOpen().isPresent();
         }
-        long idleMs;
         if (inUse)
         {
             activityTracker.touch(tmpRscName);
-            idleMs = 0;
         }
-        else
-        {
-            idleMs = activityTracker.getIdleMs(tmpRscName);
-        }
-        return idleMs;
     }
 
     /**
@@ -968,8 +961,9 @@ public class CtrlCbtSessionApiCallHandler
         if (idleTimeoutMs > 0)
         {
             // showing is no activity (see the class comment), a running start request is
-            long idleMs = getIdleMs(LinstorParsingUtils.asRscName(tmpRscNameStr), tmpRscDfn);
-            expiresAt = scheduler.now(TimeUnit.MILLISECONDS) - idleMs + idleTimeoutMs;
+            ResourceName tmpRscName = LinstorParsingUtils.asRscName(tmpRscNameStr);
+            touchIfInUse(tmpRscName, tmpRscDfn);
+            expiresAt = activityTracker.getLastActiveMs(tmpRscName) + idleTimeoutMs;
         }
         return new CbtSessionInfo(
             tmpRscNameStr,

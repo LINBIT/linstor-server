@@ -76,6 +76,25 @@ public class CbtSessionActivityTrackerTest
     }
 
     @Test
+    public void lastActiveOnlyMovesWithActivity()
+    {
+        advanceMinutes(10);
+        tracker.touch(session);
+        advanceMinutes(5);
+        assertThat(tracker.getLastActiveMs(session)).isEqualTo(10 * MIN_MS);
+        advanceMinutes(5);
+        assertThat(tracker.getLastActiveMs(session)).isEqualTo(10 * MIN_MS);
+
+        tracker.requestStarted(session);
+        advanceMinutes(5);
+        assertThat(tracker.getLastActiveMs(session)).as("active as long as the request is running")
+            .isEqualTo(25 * MIN_MS);
+        tracker.requestFinished(session);
+        advanceMinutes(5);
+        assertThat(tracker.getLastActiveMs(session)).isEqualTo(25 * MIN_MS);
+    }
+
+    @Test
     public void requestFinishedAfterSessionWasRemoved()
     {
         tracker.requestStarted(session);

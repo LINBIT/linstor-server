@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Before;
@@ -149,6 +150,8 @@ public class SnapshotApiTest extends ApiTestBase
         sharedRscName = new ResourceName(SHARED_RSC_NAME);
         testSnapName = new SnapshotName(TEST_SNAP_NAME);
         testStorPoolName = new StorPoolName(TEST_SP_NAME);
+        // bound by setUp
+        scheduler = new TickingScheduler();
     }
 
     @Before
@@ -883,6 +886,21 @@ public class SnapshotApiTest extends ApiTestBase
     }
 
     @Test
+    public void cbtSessionExpiryDoesNotDependOnTimeOfShow() throws Exception
+    {
+        deployIdleCbtSession();
+        long timeoutMs = TimeUnit.MINUTES.toMillis(CtrlCbtSessionApiCallHandler.DEFAULT_IDLE_TIMEOUT_MIN);
+        // active now
+        assertThat(cbtSessionApiCallHandlerProvider.get().findIdleSessions()).isEmpty();
+        advanceMinutes(20);
+
+        // the time goes on while the session is shown
+        ((TickingScheduler) scheduler).ticking = true;
+        assertThat(showCbtSession().expiresAt()).isEqualTo(timeoutMs);
+        assertThat(showCbtSession().expiresAt()).isEqualTo(timeoutMs);
+    }
+
+    @Test
     public void cbtSessionRunningExtentsRequestIsNotIdle() throws Exception
     {
         deployIdleCbtSession();
@@ -1093,6 +1111,27 @@ public class SnapshotApiTest extends ApiTestBase
             .finishIdleSession(idleSessionRef)
             .contextWrite(contextWrite())
             .blockLast();
+    }
+
+    /**
+     * A virtual time that, if requested, goes on by a millisecond whenever somebody asks for it.
+     */
+    private static class TickingScheduler extends VirtualTimeScheduler
+    {
+        private final AtomicLong ticksMs = new AtomicLong();
+        private volatile boolean ticking = false;
+
+        TickingScheduler()
+        {
+            super(false);
+        }
+
+        @Override
+        public long now(TimeUnit unitRef)
+        {
+            long ticks = ticking ? ticksMs.incrementAndGet() : ticksMs.get();
+            return super.now(unitRef) + unitRef.convert(ticks, TimeUnit.MILLISECONDS);
+        }
     }
 
     private void advanceMinutes(long minutes)

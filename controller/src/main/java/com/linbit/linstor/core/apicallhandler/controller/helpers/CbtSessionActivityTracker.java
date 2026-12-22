@@ -77,8 +77,18 @@ public class CbtSessionActivityTracker
     public long getIdleMs(ResourceName tmpRscNameRef)
     {
         long now = now();
+        return Math.max(0, now - getLastActiveMs(tmpRscNameRef));
+    }
+
+    /**
+     * Returns when the session was active the last time (epoch milliseconds), which is now while a request of it is
+     * running. The time of an idle session does not change until its next activity.
+     */
+    public long getLastActiveMs(ResourceName tmpRscNameRef)
+    {
+        long now = now();
         Activity activity = sessions.computeIfAbsent(tmpRscNameRef, ignored -> new Activity(now, 0));
-        return activity.runningRequests > 0 ? 0 : Math.max(0, now - activity.lastActiveMs);
+        return activity.runningRequests > 0 ? now : activity.lastActiveMs;
     }
 
     public void remove(ResourceName tmpRscNameRef)
