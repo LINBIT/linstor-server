@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.36.0] - 2026-12-22
+
 ### Changed
 
 - REST: volumes in resource and volume lists now also return their volume definition size (`definition_size_kib`)

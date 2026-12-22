@@ -1,3 +1,32 @@
+linstor-server (1.36.0-1) experimental; urgency=medium
+
+  [ Nick Pavlov ]
+  * Satellite: Find block devices in sysfs by device number
+  * Satellite: Publish block sizes only after a complete measurement
+
+  [ Rene Peinthor ]
+  * Controller: Re-check planned balancer deletions before running them
+  * Satellite: Replace auth.json atomically
+  * REST: Return the volume definition size with every volume
+  * REST: Return the usable size of volumes
+  * Controller: Keep volume definitions in DELETING while a satellite is offline
+  * Controller: Delete the truncated resource definition also after a reconnect
+  * LUKS: Erase keyslots with cryptsetup luksErase instead of shred
+  * Satellite: Recognize the timeout of the uutils coreutils
+  * CBT: keep expires_at of an idle session stable
+
+  [ LINBOT ]
+  * fix(deps): update dependency org.apache.httpcomponents.client5:httpcli [...]
+  * fix(deps): update dependency org.mockito:mockito-core to v5.25.0
+  * fix(deps): update dependency ch.qos.logback:logback-classic to v1.6.10
+  * fix(deps): update dependency checkstyle to v14.5.0
+  * fix(deps): update dependency org.glassfish.grizzly:grizzly-http-server [...]
+  * fix(deps): update dependency io.projectreactor:reactor-bom to v2025.0.10
+  * fix(deps): update fabric8-kubernetes-client monorepo to v7.9.1
+  * fix(deps): update dependency io.sentry:sentry to v8.69.1
+
+ -- Rene Peinthor <rene.peinthor@linbit.com>  Tue, 22 Dec 2026 12:01:32 +0000
+
 linstor-server (1.36.0~rc.1-1) experimental; urgency=medium
 
   [ Liang Li ]

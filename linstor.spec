@@ -1,5 +1,5 @@
 Name: linstor
-Version: 1.36.0~rc.1
+Version: 1.36.0
 Release: 1%{?dist}
 Summary: LINSTOR SDS
 BuildArch: noarch
@@ -179,6 +179,9 @@ test -f %{_bindir}/firewall-cmd && firewall-cmd --reload --quiet || :
 %systemd_preun linstor-satellite.service
 
 %changelog
+* Tue Dec 22 2026 Rene Peinthor <rene.peinthor@linbit.com> 1.36.0-1
+- New upstream release. Bug fixes
+
 * Tue Dec 15 2026 Rene Peinthor <rene.peinthor@linbit.com> 1.36.0~rc.1-1
 - New upstream release. Bug fixes
 
